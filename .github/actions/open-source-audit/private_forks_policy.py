@@ -30,6 +30,7 @@ ADDITIONAL_HELPER_SHA256 = {
 }
 REPOSITORIES = {"ElevenID/marty-" + name for name in ("core", "ui", "verifier", "credentials")} | set(ADDITIONAL_HELPER_SHA256)
 APPLICATION_RENAME_ID = "1140864197"
+APPLICATION_RENAME_HELPER_SHA256 = "3ae3fae7003073672ec6887a2f8dc38e3915152f0b3c4aa1b04643c115d4ab1d"
 EVENTS = {"pull_request", "merge_group", "push", "workflow_dispatch", "schedule", "repository_dispatch"}
 CONDITIONS = {
     FLAG, NATIVE,
@@ -351,7 +352,11 @@ def workflow_secret_findings(
             repository = "ElevenID/marty-ui"
         require(repository in REPOSITORIES, "source reader is not approved for this repository")
         require(events <= EVENTS, "source reader has an unsupported workflow event")
-        reviewed_file(root, HELPER, ADDITIONAL_HELPER_SHA256.get(repository, HELPER_SHA256))
+        helper_alternates = (
+            (APPLICATION_RENAME_HELPER_SHA256,) if repository in {"ElevenID/marty-core", "ElevenID/marty-ui"} else ()
+        )
+        reviewed_file(root, HELPER, ADDITIONAL_HELPER_SHA256.get(repository, HELPER_SHA256),
+                      approved_alternates=helper_alternates)
         consumed = set()
         for job_name, job in jobs.items():
             steps = job.get("steps", [])

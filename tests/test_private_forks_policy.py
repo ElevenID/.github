@@ -560,6 +560,25 @@ class PrivateForkPolicyTests(unittest.TestCase):
         (self.root / policy.HELPER).write_text("changed helper")
         self.assertIn("reviewed file changed: " + policy.HELPER, self.findings(**parameters))
 
+    def test_rename_helper_digest_is_limited_to_core_and_application(self):
+        helper = self.root / policy.HELPER
+        updated = helper.read_bytes() + b"reviewed rename digest fixture"
+        helper.write_bytes(updated)
+        alternate = hashlib.sha256(updated).hexdigest()
+        with mock.patch.object(policy, "APPLICATION_RENAME_HELPER_SHA256", alternate):
+            for fixture in FIXTURES:
+                repository, document = fixture["repository"], fixture["document"]
+                with self.subTest(repository=repository, workflow=fixture["workflow"]):
+                    if repository in {"ElevenID/marty-core", "ElevenID/marty-ui"}:
+                        self.assertEqual([], self.findings(document, repository))
+                        if repository == "ElevenID/marty-ui":
+                            self.assertEqual([], self.findings(
+                                document, "ElevenID/application", repository_id="1140864197",
+                            ))
+                    else:
+                        self.assertIn("reviewed file changed: " + policy.HELPER,
+                                      self.findings(document, repository))
+
     def test_new_consumer_digest_cannot_change_the_original_consumer_boundary(self):
         helper = self.root / policy.HELPER
         original = helper.read_text()
