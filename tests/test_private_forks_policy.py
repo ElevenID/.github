@@ -865,13 +865,19 @@ class PrivateForkPolicyTests(unittest.TestCase):
         self.reject("reader environment must not be disclosed")
 
     def test_application_rename_helper_requires_the_paired_reviewed_plan(self):
+        self.assert_paired_product_plan("PRODUCT_RENAME_HELPER_SHA256")
+
+    def test_nightly_rename_helper_requires_the_paired_reviewed_plan(self):
+        self.assert_paired_product_plan("PRODUCT_NIGHTLY_RENAME_HELPER_SHA256")
+
+    def assert_paired_product_plan(self, approved_helper):
         fixture = copy.deepcopy(next(f for f in FIXTURES if f["workflow"] == "nightly-release.yml"))
         helper = self.root / policy.PRODUCT_IMAGE_HELPER
         plan = self.root / policy.PRODUCT_PLAN
         renamed_helper = b"reviewed renamed product helper\n"
         renamed_plan = b"reviewed renamed product plan\n"
         with (
-            mock.patch.object(policy, "PRODUCT_RENAME_HELPER_SHA256", hashlib.sha256(renamed_helper).hexdigest()),
+            mock.patch.object(policy, approved_helper, hashlib.sha256(renamed_helper).hexdigest()),
             mock.patch.object(policy, "PRODUCT_RENAME_PLAN_SHA256", hashlib.sha256(renamed_plan).hexdigest()),
         ):
             self.assertEqual([], self.findings(fixture["document"], fixture["repository"]))
