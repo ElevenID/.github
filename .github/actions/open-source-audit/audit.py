@@ -51,6 +51,7 @@ def tracked_files(root: Path) -> list[Path]:
 def audit(root: Path, repository: str | None = None) -> list[str]:
     findings: list[str] = []
     repository = repository if repository is not None else os.environ.get("GITHUB_REPOSITORY", "")
+    repository_id = os.environ.get("GITHUB_REPOSITORY_ID", "")
     if not any((root / name).is_file() for name in LICENSE_FILES):
         findings.append("missing repository license")
 
@@ -92,7 +93,7 @@ def audit(root: Path, repository: str | None = None) -> list[str]:
                 if re.search(r"runs-on:[^\n]*self-hosted", content, re.I):
                     findings.append(f"fork workflow references self-hosted runner: {relative}")
             for finding in workflow_secret_findings(
-                root, content, repository, workflow_path=relative
+                root, content, repository, workflow_path=relative, repository_id=repository_id
             ):
                 findings.append(f"{finding}: {relative}")
 

@@ -252,10 +252,10 @@ class PrivateForkPolicyTests(unittest.TestCase):
         mock.patch.dict(policy.DOCKER_FILES, {p: digests[p] for p in policy.DOCKER_FILES}, clear=True).start()
         mock.patch.dict(policy.PRODUCT_FILES, {p: digests[p] for p in policy.PRODUCT_FILES}, clear=True).start()
 
-    def findings(self, document=None, repository=None):
+    def findings(self, document=None, repository=None, *, repository_id=None):
         return policy.workflow_secret_findings(
             self.root, policy.yaml.safe_dump(document or self.document, sort_keys=False),
-            repository or self.fixture["repository"],
+            repository or self.fixture["repository"], repository_id=repository_id,
         )
 
     def reject(self, text):
@@ -509,6 +509,56 @@ class PrivateForkPolicyTests(unittest.TestCase):
         for fixture in FIXTURES:
             with self.subTest(repository=fixture["repository"], workflow=fixture["workflow"]):
                 self.assertEqual([], self.findings(fixture["document"], fixture["repository"]))
+
+    def test_future_application_name_requires_the_retained_repository_id(self):
+        for fixture in FIXTURES:
+            if fixture["repository"] != "ElevenID/marty-ui":
+                continue
+            with self.subTest(workflow=fixture["workflow"]):
+                document = fixture["document"]
+                self.assertEqual([], self.findings(
+                    document, "ElevenID/application", repository_id="1140864197",
+                ))
+                for wrong_identity in (None, "", "1140864198"):
+                    self.assertIn(
+                        "future application reader requires the existing repository identity",
+                        self.findings(document, "ElevenID/application", repository_id=wrong_identity),
+                    )
+                self.assertTrue(self.findings(
+                    document, "AnotherOrg/application", repository_id="1140864197",
+                ))
+
+    def test_audit_reads_repository_identity_from_the_runner_context(self):
+        self.docker_fixture()
+        workflow = self.root / ".github/workflows/cd.yml"
+        workflow.parent.mkdir(parents=True, exist_ok=True)
+        workflow.write_text(policy.yaml.safe_dump(self.document), encoding="utf-8")
+        (self.root / "LICENSE").touch()
+        with mock.patch.object(audit, "tracked_files", return_value=[workflow]):
+            with mock.patch.dict(os.environ, {
+                "GITHUB_REPOSITORY": "ElevenID/application",
+                "GITHUB_REPOSITORY_ID": "1140864197",
+            }):
+                self.assertEqual([], audit.audit(self.root))
+            with mock.patch.dict(os.environ, {
+                "GITHUB_REPOSITORY": "ElevenID/application",
+                "GITHUB_REPOSITORY_ID": "1140864198",
+            }):
+                self.assertIn(
+                    "future application reader requires the existing repository identity: .github/workflows/cd.yml",
+                    audit.audit(self.root),
+                )
+
+    def test_application_reader_keeps_reviewed_context_and_helper_checks(self):
+        self.docker_fixture()
+        repository = "ElevenID/application"
+        parameters = {"repository": repository, "repository_id": "1140864197"}
+        self.assertEqual([], self.findings(**parameters))
+        self.job.setdefault("env", {})["GITHUB_REPOSITORY_ID"] = "1140864197"
+        self.assertIn("workflow/job overrides trusted runner context", self.findings(**parameters))
+        del self.job["env"]["GITHUB_REPOSITORY_ID"]
+        (self.root / policy.HELPER).write_text("changed helper")
+        self.assertIn("reviewed file changed: " + policy.HELPER, self.findings(**parameters))
 
     def test_new_consumer_digest_cannot_change_the_original_consumer_boundary(self):
         helper = self.root / policy.HELPER
