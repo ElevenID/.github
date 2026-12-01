@@ -29,6 +29,8 @@ ADDITIONAL_HELPER_SHA256 = {
     "ElevenID/marty-authenticator": "664270ad7727c87bac5d8314c57a98e59e14e97412fc2f73b0c8a8a510b0d62c",
 }
 REPOSITORIES = {"ElevenID/marty-" + name for name in ("core", "ui", "verifier", "credentials")} | set(ADDITIONAL_HELPER_SHA256)
+APPLICATION_RENAME_ID = "1140864197"
+APPLICATION_RENAME_HELPER_SHA256 = "3ae3fae7003073672ec6887a2f8dc38e3915152f0b3c4aa1b04643c115d4ab1d"
 EVENTS = {"pull_request", "merge_group", "push", "workflow_dispatch", "schedule", "repository_dispatch"}
 CONDITIONS = {
     FLAG, NATIVE,
@@ -97,7 +99,7 @@ PRODUCT_FILES = {
 EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.S)
 SECRET_CONTEXT = re.compile(r"\bsecrets\b", re.I)
 STATUS_FUNCTION = re.compile(r"\b(?:always|failure|cancelled|success)\s*\(", re.I)
-PROTECTED_ENV = {"GITHUB_EVENT_NAME", "GITHUB_EVENT_PATH", "GITHUB_REPOSITORY", "GITHUB_REF", "GITHUB_SHA", "GITHUB_ACTOR", "GITHUB_TRIGGERING_ACTOR", "GITHUB_WORKSPACE", "RUNNER_TEMP"}
+PROTECTED_ENV = {"GITHUB_EVENT_NAME", "GITHUB_EVENT_PATH", "GITHUB_REPOSITORY", "GITHUB_REPOSITORY_ID", "GITHUB_REF", "GITHUB_SHA", "GITHUB_ACTOR", "GITHUB_TRIGGERING_ACTOR", "GITHUB_WORKSPACE", "RUNNER_TEMP"}
 # Exact reviewed definition and its actual protected-main merge, never a
 # caller-selected reusable ref. Runtime event/helper checks remain in the callee.
 NATIVE_FLUTTER_DEFINITION = ".github/workflows/quality-flutter.yml"
@@ -288,7 +290,8 @@ def docker_fetch(root: Path, step: dict, job: dict, repository: str) -> tuple[st
 
 
 def workflow_secret_findings(
-    root: Path, content: str, repository: str, *, workflow_path: str | None = None
+    root: Path, content: str, repository: str, *, workflow_path: str | None = None,
+    repository_id: str | None = None,
 ) -> list[str]:
     """Return structural policy findings, never execute helpers from the tree."""
     try:
@@ -343,9 +346,17 @@ def workflow_secret_findings(
             findings.append("pull_request_target is prohibited")
         if not readers:
             return findings + (["fork workflow references repository secrets"] if fork_workflow and references else [])
+        if repository == "ElevenID/application":
+            require(repository_id == APPLICATION_RENAME_ID,
+                    "future application reader requires the existing repository identity")
+            repository = "ElevenID/marty-ui"
         require(repository in REPOSITORIES, "source reader is not approved for this repository")
         require(events <= EVENTS, "source reader has an unsupported workflow event")
-        reviewed_file(root, HELPER, ADDITIONAL_HELPER_SHA256.get(repository, HELPER_SHA256))
+        helper_alternates = (
+            (APPLICATION_RENAME_HELPER_SHA256,) if repository in {"ElevenID/marty-core", "ElevenID/marty-ui"} else ()
+        )
+        reviewed_file(root, HELPER, ADDITIONAL_HELPER_SHA256.get(repository, HELPER_SHA256),
+                      approved_alternates=helper_alternates)
         consumed = set()
         for job_name, job in jobs.items():
             steps = job.get("steps", [])
