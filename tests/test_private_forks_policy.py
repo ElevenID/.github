@@ -864,6 +864,27 @@ class PrivateForkPolicyTests(unittest.TestCase):
         self.fetch["name"] = "${{ toJSON(env) }}"
         self.reject("reader environment must not be disclosed")
 
+    def test_application_rename_helper_requires_the_paired_reviewed_plan(self):
+        fixture = copy.deepcopy(next(f for f in FIXTURES if f["workflow"] == "nightly-release.yml"))
+        helper = self.root / policy.PRODUCT_IMAGE_HELPER
+        plan = self.root / policy.PRODUCT_PLAN
+        renamed_helper = b"reviewed renamed product helper\n"
+        renamed_plan = b"reviewed renamed product plan\n"
+        with (
+            mock.patch.object(policy, "PRODUCT_RENAME_HELPER_SHA256", hashlib.sha256(renamed_helper).hexdigest()),
+            mock.patch.object(policy, "PRODUCT_RENAME_PLAN_SHA256", hashlib.sha256(renamed_plan).hexdigest()),
+        ):
+            self.assertEqual([], self.findings(fixture["document"], fixture["repository"]))
+            helper.write_bytes(renamed_helper)
+            self.assertIn("reviewed file missing", "\n".join(self.findings(fixture["document"], fixture["repository"])))
+            plan.write_bytes(renamed_plan)
+            self.assertEqual([], self.findings(fixture["document"], fixture["repository"]))
+            plan.write_bytes(renamed_plan + b"# changed")
+            self.assertIn("reviewed file changed", "\n".join(self.findings(fixture["document"], fixture["repository"])))
+            plan.write_bytes(renamed_plan)
+            helper.write_bytes(renamed_helper + b"# changed")
+            self.assertIn("reviewed file changed", "\n".join(self.findings(fixture["document"], fixture["repository"])))
+
     def test_product_token_condition_cannot_include_non_native_rows(self):
         fixture = copy.deepcopy(next(f for f in FIXTURES if f["workflow"] == "nightly-release.yml"))
         step = fixture["document"]["jobs"]["build-images"]["steps"][-1]
