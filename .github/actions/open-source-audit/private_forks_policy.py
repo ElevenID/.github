@@ -92,9 +92,14 @@ DOCKER_FILE_ALTERNATES = {
         'd5e6ec358829182d6be892c41e87335e9b0dce5cde37b69d29f88adb1454d8cd',
     ),
 }
+PRODUCT_IMAGE_HELPER = "scripts/product_image_build.py"
+PRODUCT_PLAN = "scripts/product_package_plan.py"
+# Paired application-rename inputs reviewed at marty-ui 18790e079.
+PRODUCT_RENAME_HELPER_SHA256 = "f81ccba3aac84620f607edcb85e32d322efd24d76af291e602c35faedf2b88b1"
+PRODUCT_RENAME_PLAN_SHA256 = "9e10ad61180ef0f4aa36243e772641d8b60e2261c1d0be92b34764b2493c667a"
 PRODUCT_FILES = {
     ".github/actions/build-product-image/action.yml": "564ae35eb529c2d8a3da784b6d86d1bbca99e28469c141c633f84b0c092993c0",
-    "scripts/product_image_build.py": "0342f2367082e4b07dbb9e4d6eaa2ec435cebe60a23b6d635009aa960a57b63e",
+    PRODUCT_IMAGE_HELPER: "0342f2367082e4b07dbb9e4d6eaa2ec435cebe60a23b6d635009aa960a57b63e",
 }
 EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.S)
 SECRET_CONTEXT = re.compile(r"\bsecrets\b", re.I)
@@ -188,11 +193,13 @@ def require(condition: bool, message: str) -> None:
         raise ValueError(message)
 
 
-def reviewed_file(root: Path, relative: str, digest: str, *, approved_alternates: tuple[str, ...] = ()) -> None:
+def reviewed_file(root: Path, relative: str, digest: str, *, approved_alternates: tuple[str, ...] = ()) -> str:
     path = root / relative
     require(path.is_file() and not path.is_symlink(), f"reviewed file missing: {relative}")
     require(path.resolve().is_relative_to(root.resolve()), "reviewed file escapes repository")
-    require(hashlib.sha256(path.read_bytes()).hexdigest() in (digest, *approved_alternates), f"reviewed file changed: {relative}")
+    actual = hashlib.sha256(path.read_bytes()).hexdigest()
+    require(actual in (digest, *approved_alternates), f"reviewed file changed: {relative}")
+    return actual
 
 
 def normal_step(step: dict) -> None:
@@ -263,7 +270,10 @@ def docker_fetch(root: Path, step: dict, job: dict, repository: str) -> tuple[st
         require(values.get("private-forks-read-token") == NATIVE_TOKEN, "product token must be limited to enabled native rows")
         require(values.get("private-forks-enabled") == "${{ " + NATIVE + " && 'true' || 'false' }}", "product reader activation differs")
         for path, digest in PRODUCT_FILES.items():
-            reviewed_file(root, path, digest)
+            alternates = (PRODUCT_RENAME_HELPER_SHA256,) if path == PRODUCT_IMAGE_HELPER else ()
+            actual = reviewed_file(root, path, digest, approved_alternates=alternates)
+            if path == PRODUCT_IMAGE_HELPER and actual == PRODUCT_RENAME_HELPER_SHA256:
+                reviewed_file(root, PRODUCT_PLAN, PRODUCT_RENAME_PLAN_SHA256)
         return HELPER, NATIVE
     env = step.get("env", {})
     require(env.get(TOKEN) == CONDITIONAL and set(env) <= {TOKEN, "DOCKER_BUILD_RECORD_UPLOAD"}, "BuildKit reader must be scoped to its action environment")
