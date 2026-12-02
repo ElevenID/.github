@@ -870,6 +870,9 @@ class PrivateForkPolicyTests(unittest.TestCase):
     def test_nightly_rename_helper_requires_the_paired_reviewed_plan(self):
         self.assert_paired_product_plan("PRODUCT_NIGHTLY_RENAME_HELPER_SHA256")
 
+    def test_source_label_helper_requires_the_paired_reviewed_plan(self):
+        self.assert_paired_product_plan("PRODUCT_SOURCE_LABEL_HELPER_SHA256")
+
     def assert_paired_product_plan(self, approved_helper):
         fixture = copy.deepcopy(next(f for f in FIXTURES if f["workflow"] == "nightly-release.yml"))
         helper = self.root / policy.PRODUCT_IMAGE_HELPER

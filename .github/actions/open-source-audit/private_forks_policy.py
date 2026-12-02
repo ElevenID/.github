@@ -99,6 +99,8 @@ PRODUCT_PLAN = "scripts/product_package_plan.py"
 # Paired application-rename inputs reviewed at marty-ui 18790e079.
 PRODUCT_RENAME_HELPER_SHA256 = "f81ccba3aac84620f607edcb85e32d322efd24d76af291e602c35faedf2b88b1"
 PRODUCT_NIGHTLY_RENAME_HELPER_SHA256 = "7f1b4fec36b2441c2c6da4ccc13efe6bec370d06dfbb5560e63f46f38bb9706f"
+# marty-ui 50007b599 carries the validated producer into plan regeneration.
+PRODUCT_SOURCE_LABEL_HELPER_SHA256 = "a2ee274582be1d2c6645f75f8534ed190e86e849503bcf8d187310547c330403"
 PRODUCT_RENAME_PLAN_SHA256 = "9e10ad61180ef0f4aa36243e772641d8b60e2261c1d0be92b34764b2493c667a"
 PRODUCT_FILES = {
     ".github/actions/build-product-image/action.yml": "564ae35eb529c2d8a3da784b6d86d1bbca99e28469c141c633f84b0c092993c0",
@@ -272,7 +274,11 @@ def docker_fetch(root: Path, step: dict, job: dict, repository: str) -> tuple[st
         require(not step.get("env"), "product reader may only use the dedicated action input")
         require(values.get("private-forks-read-token") == NATIVE_TOKEN, "product token must be limited to enabled native rows")
         require(values.get("private-forks-enabled") == "${{ " + NATIVE + " && 'true' || 'false' }}", "product reader activation differs")
-        paired_helpers = (PRODUCT_RENAME_HELPER_SHA256, PRODUCT_NIGHTLY_RENAME_HELPER_SHA256)
+        paired_helpers = (
+            PRODUCT_RENAME_HELPER_SHA256,
+            PRODUCT_NIGHTLY_RENAME_HELPER_SHA256,
+            PRODUCT_SOURCE_LABEL_HELPER_SHA256,
+        )
         for path, digest in PRODUCT_FILES.items():
             alternates = paired_helpers if path == PRODUCT_IMAGE_HELPER else ()
             actual = reviewed_file(root, path, digest, approved_alternates=alternates)
