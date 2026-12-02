@@ -69,6 +69,7 @@ DOCKER_FILE_ALTERNATES = {
         "782c9c5be7a391c233ac5c457c19e7967f851c455038ef66000534616732985a",
     ),
     'services/Dockerfile': (
+        '9d8fafa2d5ede7297a954b788b368d19e0ca6e80c2a09238266ca1e4cda46721',  # Pinned cargo-chef release binary.
         "980d002d0477df044507be57e4c2635eba476873ab37e01a4e02afc9389f4671",  # Reviewed application source label argument.
         '4274f3ef5c7661d11899aa0ed033d8c07b5daf6ca48164412aaca1eaaa1355dd',
         '1de631484400e92d58b87f93f57b5abbd3e902dfe7ed7c2f27d5a6dcee14e5bc',
@@ -76,6 +77,7 @@ DOCKER_FILE_ALTERNATES = {
         'dca5ba4106b4058d8c360fd87fa3c4a862989b3fbf4f9e27070cd0b7fda6833e',
     ),
     'rust/services/Dockerfile.ci': (
+        '770582c066aa6b2d25d9f43fdc1f3f6f3acac8eb0b521399544ecf9d8bca97bb',  # Pinned cargo-chef release binary.
         '7321a858f3e09c472ccd22d91ccc82dbf189f382eb3cbe05fc3a4650b436e137',
     ),
     'services/Dockerfile.dockerignore': (
