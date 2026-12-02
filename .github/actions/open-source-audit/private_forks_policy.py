@@ -77,7 +77,7 @@ DOCKER_FILE_ALTERNATES = {
         'dca5ba4106b4058d8c360fd87fa3c4a862989b3fbf4f9e27070cd0b7fda6833e',
     ),
     'rust/services/Dockerfile.ci': (
-        '5adcfdc4e82d53e0cdc2abfc3eeaf98506df069ebb714181b76fed2f0ed66535',  # Pinned cargo-chef release binary.
+        '770582c066aa6b2d25d9f43fdc1f3f6f3acac8eb0b521399544ecf9d8bca97bb',  # Pinned cargo-chef release binary.
         '7321a858f3e09c472ccd22d91ccc82dbf189f382eb3cbe05fc3a4650b436e137',
     ),
     'services/Dockerfile.dockerignore': (
