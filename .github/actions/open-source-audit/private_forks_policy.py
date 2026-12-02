@@ -64,10 +64,12 @@ DOCKER_FILES = {
 # Provider retirement: exact recipe/context bytes; no caller-selected exemption.
 DOCKER_FILE_ALTERNATES = {
     "services/Dockerfile.migrations": (
+        "d829a866e1b0fccaa9f5ec70b84ba79d22791bc1f5406584fc6ae9ded09327db",  # Reviewed application source label argument.
         "3e7aa6d6c89b2cd93966b1eafd94930102ec2c55390d52cbe6d96c77abe93b4c",
         "782c9c5be7a391c233ac5c457c19e7967f851c455038ef66000534616732985a",
     ),
     'services/Dockerfile': (
+        "980d002d0477df044507be57e4c2635eba476873ab37e01a4e02afc9389f4671",  # Reviewed application source label argument.
         '4274f3ef5c7661d11899aa0ed033d8c07b5daf6ca48164412aaca1eaaa1355dd',
         '1de631484400e92d58b87f93f57b5abbd3e902dfe7ed7c2f27d5a6dcee14e5bc',
         # Independently reviewed native feature binaries; fetch boundary unchanged.
