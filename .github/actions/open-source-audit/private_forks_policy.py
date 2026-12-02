@@ -72,6 +72,8 @@ DOCKER_FILE_ALTERNATES = {
         '1de631484400e92d58b87f93f57b5abbd3e902dfe7ed7c2f27d5a6dcee14e5bc',
         # Independently reviewed native feature binaries; fetch boundary unchanged.
         'dca5ba4106b4058d8c360fd87fa3c4a862989b3fbf4f9e27070cd0b7fda6833e',
+        # Private self-host PR pilot skips only the dependency build.
+        '7b94ed7aa1c34413f2109020fcfb4eb44f78e0f4e6bd18821d5c9b510e66bfb2',
     ),
     'rust/services/Dockerfile.ci': (
         '7321a858f3e09c472ccd22d91ccc82dbf189f382eb3cbe05fc3a4650b436e137',

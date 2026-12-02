@@ -356,10 +356,40 @@ class PrivateForkPolicyTests(unittest.TestCase):
         self.assertEqual(hashlib.sha256(candidate).hexdigest(),
                          "dca5ba4106b4058d8c360fd87fa3c4a862989b3fbf4f9e27070cd0b7fda6833e")
         path = self.root / "services/Dockerfile"
-        for reviewed in (previous, candidate):
+        dependency_build = (
+            b'RUN --mount=type=cache,id=marty-public-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \\\n'
+            b'    --mount=type=cache,id=marty-public-cargo-git,target=/usr/local/cargo/git,sharing=locked \\\n'
+            b'    --mount=type=secret,id=sccache_token \\\n'
+            b'    --mount=type=secret,id=sccache_url \\\n'
+            b'    --mount=type=secret,id=sccache_mode \\\n'
+            b'    run-public-rust-build cargo chef cook --locked --release --workspace --recipe-path recipe.json\n'
+            b'\n'
+        )
+        pilot_dependency_build = (
+            b'# Uncached private PR builds can compile the exact binary graphs directly.\n'
+            b'# The private source fetch above still runs and compilation remains offline.\n'
+            b'ARG MARTY_CI_SKIP_PRIVATE_DEPENDENCY_COOK=false\n'
+            b'RUN --mount=type=cache,id=marty-public-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \\\n'
+            b'    --mount=type=cache,id=marty-public-cargo-git,target=/usr/local/cargo/git,sharing=locked \\\n'
+            b'    --mount=type=secret,id=sccache_token \\\n'
+            b'    --mount=type=secret,id=sccache_url \\\n'
+            b'    --mount=type=secret,id=sccache_mode \\\n'
+            b'    if [ "$PRIVATE_FORKS_ENABLED" != true ] || [ "$MARTY_CI_SKIP_PRIVATE_DEPENDENCY_COOK" != true ]; then \\\n'
+            b'      run-public-rust-build cargo chef cook --locked --release --workspace --recipe-path recipe.json; \\\n'
+            b'    fi\n'
+            b'\n'
+        )
+        self.assertEqual(candidate.count(dependency_build), 1)
+        pilot = candidate.replace(dependency_build, pilot_dependency_build)
+        self.assertEqual(hashlib.sha256(pilot).hexdigest(),
+                         "7b94ed7aa1c34413f2109020fcfb4eb44f78e0f4e6bd18821d5c9b510e66bfb2")
+        for reviewed in (previous, candidate, pilot):
             path.write_bytes(reviewed)
             self.assertEqual([], self.findings())
-        for changed in (candidate + b"COPY . /app\n",
+        for changed in (pilot.replace(b"MARTY_CI_SKIP_PRIVATE_DEPENDENCY_COOK=false",
+                                      b"MARTY_CI_SKIP_PRIVATE_DEPENDENCY_COOK=true"),
+                        pilot.replace(b"--mount=type=secret", b"--mount=type=bind"),
+                        candidate + b"COPY . /app\n",
                         candidate + b"COPY --from=rust-service-builder /opt/private-cargo /opt/private-cargo\n",
                         candidate.replace(b"--mount=type=secret", b"--mount=type=bind")):
             with self.subTest(digest=hashlib.sha256(changed).hexdigest()):
