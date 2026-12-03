@@ -105,6 +105,8 @@ PRODUCT_NIGHTLY_RENAME_HELPER_SHA256 = "7f1b4fec36b2441c2c6da4ccc13efe6bec370d06
 # marty-ui 50007b599 carries the validated producer into plan regeneration.
 PRODUCT_SOURCE_LABEL_HELPER_SHA256 = "a2ee274582be1d2c6645f75f8534ed190e86e849503bcf8d187310547c330403"
 PRODUCT_RENAME_PLAN_SHA256 = "9e10ad61180ef0f4aa36243e772641d8b60e2261c1d0be92b34764b2493c667a"
+# marty-ui #2215 uses the frozen public Application profile for Console.
+PRODUCT_PUBLIC_CONSOLE_PLAN_SHA256 = "e79ca7955f73bce11b5c84d20c52c589c774a9c26a44857dc4ee99b5111ec7c4"
 PRODUCT_FILES = {
     ".github/actions/build-product-image/action.yml": "564ae35eb529c2d8a3da784b6d86d1bbca99e28469c141c633f84b0c092993c0",
     PRODUCT_IMAGE_HELPER: "0342f2367082e4b07dbb9e4d6eaa2ec435cebe60a23b6d635009aa960a57b63e",
@@ -286,7 +288,11 @@ def docker_fetch(root: Path, step: dict, job: dict, repository: str) -> tuple[st
             alternates = paired_helpers if path == PRODUCT_IMAGE_HELPER else ()
             actual = reviewed_file(root, path, digest, approved_alternates=alternates)
             if path == PRODUCT_IMAGE_HELPER and actual in paired_helpers:
-                reviewed_file(root, PRODUCT_PLAN, PRODUCT_RENAME_PLAN_SHA256)
+                approved_plans = (
+                    (PRODUCT_PUBLIC_CONSOLE_PLAN_SHA256,)
+                    if actual == PRODUCT_SOURCE_LABEL_HELPER_SHA256 else ()
+                )
+                reviewed_file(root, PRODUCT_PLAN, PRODUCT_RENAME_PLAN_SHA256, approved_alternates=approved_plans)
         return HELPER, NATIVE
     env = step.get("env", {})
     require(env.get(TOKEN) == CONDITIONAL and set(env) <= {TOKEN, "DOCKER_BUILD_RECORD_UPLOAD"}, "BuildKit reader must be scoped to its action environment")
