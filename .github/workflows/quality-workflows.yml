@@ -18,7 +18,7 @@ concurrency:
 jobs:
   workflow-quality:
     name: Workflow Quality
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
         with:
@@ -39,7 +39,7 @@ jobs:
             ~/go/pkg/mod
             ~/.cache/go-build
             ~/.cache/pip
-          key: workflow-quality-tools-v2-ubuntu24.04-${{ runner.os }}-${{ runner.arch }}-actionlint-1.7.12-zizmor-1.28.0-pyyaml-6.0.3
+          key: workflow-quality-tools-v2-ubuntu26.04-${{ runner.os }}-${{ runner.arch }}-actionlint-1.7.12-zizmor-1.28.0-pyyaml-6.0.3
       - name: Validate GitHub Actions syntax
         shell: bash
         env:
