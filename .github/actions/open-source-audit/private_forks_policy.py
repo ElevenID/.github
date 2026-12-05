@@ -70,6 +70,7 @@ DOCKER_FILE_ALTERNATES = {
     ),
     'services/Dockerfile': (
         "a5da168215939a2202a0deb01db9d78f1c671f7446d6eb365b7db071ff2bcc6b",  # Pinned cargo-chef and application source label.
+        "ad5e55e71e92d1a9e82e1577ca3c019b1d2a3686f3d732efe1eeba1d6fb322ea",  # Private cold CI dependency build.
         '9d8fafa2d5ede7297a954b788b368d19e0ca6e80c2a09238266ca1e4cda46721',  # Pinned cargo-chef release binary.
         "980d002d0477df044507be57e4c2635eba476873ab37e01a4e02afc9389f4671",  # Reviewed application source label argument.
         '4274f3ef5c7661d11899aa0ed033d8c07b5daf6ca48164412aaca1eaaa1355dd',
