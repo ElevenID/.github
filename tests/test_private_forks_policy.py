@@ -369,6 +369,47 @@ class PrivateForkPolicyTests(unittest.TestCase):
         (self.root / "services/Dockerfile.migrations").write_bytes(candidate)
         self.reject("reviewed file changed: services/Dockerfile.migrations")
 
+    def test_private_cold_selfhost_recipe_only_changes_dependency_precompile(self):
+        self.docker_fixture()
+        fixture = Path(__file__).parent / "fixtures/marty-ui-reviewed-pinned-chef.Dockerfile"
+        previous = fixture.read_bytes()
+        self.assertEqual(hashlib.sha256(previous).hexdigest(),
+                         "a5da168215939a2202a0deb01db9d78f1c671f7446d6eb365b7db071ff2bcc6b")
+        prefix, dependency_tail = previous.split(b'RUN --mount=type=cache,id=marty-public-cargo-registry', 1)
+        postfix = dependency_tail[dependency_tail.index(b'\nFROM rust-service-dependencies AS rust-service-builder\n'):]
+        dependency_build = (
+            b'# A private cold CI runner cannot import a shared dependency layer.\n'
+            b'ARG MARTY_COLD_CI_BUILD=false\n'
+            b'RUN --mount=type=cache,id=marty-public-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \\\n'
+            b'    --mount=type=cache,id=marty-public-cargo-git,target=/usr/local/cargo/git,sharing=locked \\\n'
+            b'    --mount=type=secret,id=sccache_token \\\n'
+            b'    --mount=type=secret,id=sccache_url \\\n'
+            b'    --mount=type=secret,id=sccache_mode \\\n'
+            b'    if [ "$PRIVATE_FORKS_ENABLED" = true ] && [ "$MARTY_COLD_CI_BUILD" = true ]; then \\\n'
+            b"      printf '%s\\n' 'Compiling dependencies in the source build on this private cold CI runner.'; \\\n"
+            b'    else \\\n'
+            b'      run-public-rust-build cargo chef cook --locked --release --workspace --recipe-path recipe.json; \\\n'
+            b'    fi\n'
+        )
+        candidate = prefix + dependency_build + postfix
+        self.assertEqual(hashlib.sha256(candidate).hexdigest(),
+                         "ad5e55e71e92d1a9e82e1577ca3c019b1d2a3686f3d732efe1eeba1d6fb322ea")
+        path = self.root / "services/Dockerfile"
+        for reviewed in (previous, candidate):
+            path.write_bytes(reviewed)
+            self.assertEqual([], self.findings())
+        for changed in (
+            candidate.replace(b"ARG MARTY_COLD_CI_BUILD=false", b"ARG MARTY_COLD_CI_BUILD=true"),
+            candidate.replace(b"id=private_forks_read_token", b"id=alternate_reader"),
+            candidate + b"COPY . /app\n",
+        ):
+            with self.subTest(digest=hashlib.sha256(changed).hexdigest()):
+                path.write_bytes(changed)
+                self.reject("reviewed file changed: services/Dockerfile")
+        path.write_bytes(candidate)
+        (self.root / "services/Dockerfile.migrations").write_bytes(candidate)
+        self.reject("reviewed file changed: services/Dockerfile.migrations")
+
     def test_native_feature_context_excludes_only_two_acceptance_sources(self):
         self.docker_fixture()
         fixture = Path(__file__).parent / "fixtures/marty-ui-before-native-feature-migrations.dockerignore"
