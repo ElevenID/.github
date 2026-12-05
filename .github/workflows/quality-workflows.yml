@@ -60,5 +60,8 @@ jobs:
           python .elevenid-quality/scripts/workflow_policy.py .github/workflows
           python .elevenid-quality/scripts/dependency_health.py .
       - name: Test workflow policy fixtures
+        env:
+          # Imports must leave the exact restricted publisher namespace intact.
+          PYTHONDONTWRITEBYTECODE: "1"
         shell: bash
         run: cd .elevenid-quality && python -m unittest discover -s tests -p 'test_*.py'
