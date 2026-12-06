@@ -24,7 +24,7 @@ jobs:
       harness-path: .github/feature-regression/observation_harness.py
       harness-sha256: sha256:c7d740ffadc6156c3cc560e33b4708e96b1db0fe69965fa20ddf6cca718ce12a
       subject-path: .github/feature-regression/behavior_subject.py
-      subject-sha256: sha256:f4b2c4919a5ada94789e0843aa206295be94a193ad6639a9f707772fac8dbc2d
+      subject-sha256: sha256:890cb30fd6cdb1960c6914e5623a0d4c3f5b73f241ae7222ac5f9320eae65fc5
       subject-runtime: python
       subject-args-json: '[]'
       subject-env-json: '{}'
