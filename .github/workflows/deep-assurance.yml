@@ -39,7 +39,7 @@ concurrency:
 jobs:
   validate-mode:
     name: Deep Assurance Configuration
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
       - name: Validate execution mode and configured checks
         shell: bash
@@ -61,7 +61,7 @@ jobs:
   deep-assurance:
     name: Deep Assurance
     needs: validate-mode
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: ${{ inputs.mode == 'release' && 360 || 120 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6

@@ -177,7 +177,7 @@ def probe_cases():
                 raise ValueError("restricted producer permission fixture could not be changed")
             raw = changed
         digest = hashlib.sha256(raw).hexdigest()
-        if digest != "9482f2e9ba9696de7ae671b5be038600b80bc67d91c1587c08a2e645c91c2f19":
+        if digest != "b666d45d2a4d76a91c64e2eebf162810184c838f7decaaa19c70b986f52dad7f":
             raise ValueError("restricted observation producer differs from reviewed public source")
         document = policy.yaml.load(raw.decode("utf-8"), Loader=policy.WorkflowLoader)
         event = document.get("on", {})
