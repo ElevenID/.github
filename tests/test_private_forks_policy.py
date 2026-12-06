@@ -29,6 +29,18 @@ CODEQL_CASES = (
 )
 
 
+class OrganizationObservationBindingTests(unittest.TestCase):
+    def test_organization_observation_files_match_the_caller_pins(self):
+        root = Path(__file__).resolve().parents[1]
+        path = root / ".github/workflows/behavior-observations.yml"
+        document = policy.yaml.load(path.read_text(encoding="utf-8"), Loader=policy.WorkflowLoader)
+        inputs = document["jobs"]["behavior-observations"]["with"]
+        for role in ("harness", "subject"):
+            with self.subTest(role=role):
+                content = (root / inputs[f"{role}-path"]).read_bytes()
+                self.assertEqual("sha256:" + hashlib.sha256(content).hexdigest(), inputs[f"{role}-sha256"])
+
+
 class RestrictedPublisherPolicyTests(unittest.TestCase):
     @unittest.skipIf(sys.platform == "win32", "Bash integration runs on hosted Linux")
     def test_restricted_build_diagnostics_stay_out_of_public_log(self):
