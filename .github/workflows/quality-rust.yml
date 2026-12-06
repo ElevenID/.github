@@ -29,7 +29,7 @@ concurrency:
 jobs:
   rust-quality:
     name: Rust Quality
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     defaults:
       run:
         working-directory: ${{ inputs.working-directory }}

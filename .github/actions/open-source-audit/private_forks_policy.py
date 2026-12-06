@@ -64,12 +64,14 @@ DOCKER_FILES = {
 # Provider retirement: exact recipe/context bytes; no caller-selected exemption.
 DOCKER_FILE_ALTERNATES = {
     "services/Dockerfile.migrations": (
+        "369c96dba90841deca1cbba6f73c36b1cf24ccc5e3578269959f99669c5e83d4",  # Reviewed signed Ubuntu 26.04 build base.
         "e93f7ce8c855dd932696507e0007b82418e768ca05ed39b1bafd025d349313d2",  # Reviewed Ubuntu 26.04 runtime.
         "d829a866e1b0fccaa9f5ec70b84ba79d22791bc1f5406584fc6ae9ded09327db",  # Reviewed application source label argument.
         "3e7aa6d6c89b2cd93966b1eafd94930102ec2c55390d52cbe6d96c77abe93b4c",
         "782c9c5be7a391c233ac5c457c19e7967f851c455038ef66000534616732985a",
     ),
     'services/Dockerfile': (
+        "c98145961fc63c0a0b8e652c6add98d4c147b86247c4249071e127db7754135f",  # Reviewed signed Ubuntu 26.04 build base.
         "6432f69d980e83987dbb0ecabb0fce206f2ea0975e5d1a48765aeff0cb4f569a",  # Reviewed Ubuntu 26.04 runtime.
         "a5da168215939a2202a0deb01db9d78f1c671f7446d6eb365b7db071ff2bcc6b",  # Pinned cargo-chef and application source label.
         "ad5e55e71e92d1a9e82e1577ca3c019b1d2a3686f3d732efe1eeba1d6fb322ea",  # Private cold CI dependency build.
@@ -81,6 +83,7 @@ DOCKER_FILE_ALTERNATES = {
         'dca5ba4106b4058d8c360fd87fa3c4a862989b3fbf4f9e27070cd0b7fda6833e',
     ),
     'rust/services/Dockerfile.ci': (
+        "516c95f70c1a3779441aa40301ccc9d78e95af03ffa22ac2b473096451d56ff2",  # Reviewed signed Ubuntu 26.04 build base.
         "2bed94897eadafd70440a5124ad6d91d70589412297ca06aab5ab93b51a66f5a",  # Reviewed Ubuntu 26.04 runtime.
         '770582c066aa6b2d25d9f43fdc1f3f6f3acac8eb0b521399544ecf9d8bca97bb',  # Pinned cargo-chef release binary.
         '7321a858f3e09c472ccd22d91ccc82dbf189f382eb3cbe05fc3a4650b436e137',
@@ -108,6 +111,8 @@ PRODUCT_RENAME_HELPER_SHA256 = "f81ccba3aac84620f607edcb85e32d322efd24d76af291e6
 PRODUCT_NIGHTLY_RENAME_HELPER_SHA256 = "7f1b4fec36b2441c2c6da4ccc13efe6bec370d06dfbb5560e63f46f38bb9706f"
 # marty-ui 50007b599 carries the validated producer into plan regeneration.
 PRODUCT_SOURCE_LABEL_HELPER_SHA256 = "a2ee274582be1d2c6645f75f8534ed190e86e849503bcf8d187310547c330403"
+# Reviewed cold-build input for private services recipes.
+PRODUCT_COLD_SERVICES_HELPER_SHA256 = "c85a0596d8f43787c35bc68a4ddfa79fae54f4807e57d9bf9bd78ebe73180db7"
 PRODUCT_RENAME_PLAN_SHA256 = "9e10ad61180ef0f4aa36243e772641d8b60e2261c1d0be92b34764b2493c667a"
 # marty-ui #2215 uses the frozen public Application profile for Console.
 PRODUCT_PUBLIC_CONSOLE_PLAN_SHA256 = "e79ca7955f73bce11b5c84d20c52c589c774a9c26a44857dc4ee99b5111ec7c4"
@@ -122,7 +127,7 @@ PROTECTED_ENV = {"GITHUB_EVENT_NAME", "GITHUB_EVENT_PATH", "GITHUB_REPOSITORY", 
 # Exact reviewed definition and its actual protected-main merge, never a
 # caller-selected reusable ref. Runtime event/helper checks remain in the callee.
 NATIVE_FLUTTER_DEFINITION = ".github/workflows/quality-flutter.yml"
-NATIVE_FLUTTER_DEFINITION_SHA256 = "c52b32824c0d48c95256e8584e938ad51fdb2650f84403a45ccabc05bb05e1e8"
+NATIVE_FLUTTER_DEFINITION_SHA256 = "861fc0b37799b68435e35ef0ef0c8fb2849c341a1b55d7733ec646e4710754a3"
 NATIVE_FLUTTER_CALLEE = "ElevenID/.github/" + NATIVE_FLUTTER_DEFINITION + "@bf660ca444c40b260b413d599f6504d4324227e8"
 NATIVE_FLUTTER_CALLER = ".github/workflows/code-quality.yml"
 NATIVE_FLUTTER_INPUTS = {
@@ -138,7 +143,7 @@ NATIVE_FLUTTER_INPUTS = {
 # recipes and fixed bundle data. Text hashes normalize CRLF for Windows review.
 RESTRICTED_PUBLISHER = ".github/workflows/publish-restricted-rust-probe-runtime.yml"
 RESTRICTED_PUBLISHER_FILES = {
-    '.github/workflows/publish-restricted-rust-probe-runtime.yml': 'a3a49d1ac270df25789029582f205bc799c4ed0588489308479b513d5dfa3013',
+    '.github/workflows/publish-restricted-rust-probe-runtime.yml': '4207ab8e7bb157721f689af34aaf141dc862fcc3145982acbbfd4e2f2f36a7d6',
     'scripts/rust_runtime_source_fetch.py': '691dada7dc0b49270b0a68aec441e59411fe51b563c59e44ca2c655d4bfab79a',
     'scripts/rust_runtime_bundle.py': '13892d2cbaa7fc48a8ec196809e6eae474a30cc6a2841ef94939a84bc3c09cc6',
     'scripts/feature_regression_observation_runner.py': '9cba6fe6e9103719f5a6ac24704549901372c99f6ebcdc0bddb410ee5215373d',
@@ -287,6 +292,7 @@ def docker_fetch(root: Path, step: dict, job: dict, repository: str) -> tuple[st
             PRODUCT_RENAME_HELPER_SHA256,
             PRODUCT_NIGHTLY_RENAME_HELPER_SHA256,
             PRODUCT_SOURCE_LABEL_HELPER_SHA256,
+            PRODUCT_COLD_SERVICES_HELPER_SHA256,
         )
         for path, digest in PRODUCT_FILES.items():
             alternates = paired_helpers if path == PRODUCT_IMAGE_HELPER else ()
