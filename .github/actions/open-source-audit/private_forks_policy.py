@@ -61,7 +61,16 @@ DOCKER_FILES = {
     "services/Dockerfile.migrations.dockerignore": "a104071b34eb62679bc002542d78373e74ee18f75a81307a94e87c6598ee42ea",
     "rust/services/Dockerfile.ci.dockerignore": "02f8efd45cb13431c6f60402f6298111f93f737c72800a1d7e08748a7d7921dd",
 }
-# Provider retirement: exact recipe/context bytes; no caller-selected exemption.
+# Only this paired services recipe and script may use the PR acceptance target.
+SELFHOST_PR_RECIPE_SHA256 = "617553e45d60e7889787087398e0ea6216888308878d3a85c2a969e114c32954"
+SELFHOST_PR_SCRIPT = "scripts/build-rust-service-binaries.sh"
+SELFHOST_PR_SCRIPT_SHA256 = "88e2c0dad8b0a8b50aeb56aca26f4459b4ae165c86ed4ed827980bc0c36aa66d"
+SELFHOST_PR_TARGET = (
+    "${{ github.event_name == 'pull_request' && vars.PRIVATE_FORKS_ENABLED == 'true' "
+    "&& 'selfhost-issuance-acceptance' || 'rust-service-runtime-full' }}"
+)
+
+# Exact recipe/context bytes; no caller-selected exemption.
 DOCKER_FILE_ALTERNATES = {
     "services/Dockerfile.migrations": (
         "369c96dba90841deca1cbba6f73c36b1cf24ccc5e3578269959f99669c5e83d4",  # Reviewed signed Ubuntu 26.04 build base.
@@ -71,6 +80,7 @@ DOCKER_FILE_ALTERNATES = {
         "782c9c5be7a391c233ac5c457c19e7967f851c455038ef66000534616732985a",
     ),
     'services/Dockerfile': (
+        SELFHOST_PR_RECIPE_SHA256,
         "c98145961fc63c0a0b8e652c6add98d4c147b86247c4249071e127db7754135f",  # Reviewed signed Ubuntu 26.04 build base.
         "6432f69d980e83987dbb0ecabb0fce206f2ea0975e5d1a48765aeff0cb4f569a",  # Reviewed Ubuntu 26.04 runtime.
         "a5da168215939a2202a0deb01db9d78f1c671f7446d6eb365b7db071ff2bcc6b",  # Pinned cargo-chef and application source label.
@@ -275,14 +285,18 @@ def host_fetch(step: dict, repository: str) -> tuple[str, str]:
     return path, step["if"]
 
 
-def docker_fetch(root: Path, step: dict, job: dict, repository: str) -> tuple[str, str]:
+def docker_fetch(
+    root: Path, step: dict, job: dict, repository: str, *, workflow_path: str | None
+) -> tuple[str, str]:
     require(repository == "ElevenID/marty-ui", "BuildKit reader is only reviewed for the UI consumer")
     require(not step.get("run") and step.get("uses") in {BUILD_ACTION, PRODUCT_ACTION}, "unreviewed reader action")
     for path, digest in DOCKER_FILES.items():
         # Every alternate is independently reviewed and bound to one path.
         # Original approvals and the source-reader checks remain in force.
         alternates = DOCKER_FILE_ALTERNATES.get(path, ())
-        reviewed_file(root, path, digest, approved_alternates=alternates)
+        actual = reviewed_file(root, path, digest, approved_alternates=alternates)
+        if path == "services/Dockerfile" and actual == SELFHOST_PR_RECIPE_SHA256:
+            reviewed_file(root, SELFHOST_PR_SCRIPT, SELFHOST_PR_SCRIPT_SHA256)
     values = step.get("with", {})
     if step["uses"] == PRODUCT_ACTION:
         require(not step.get("env"), "product reader may only use the dedicated action input")
@@ -312,8 +326,23 @@ def docker_fetch(root: Path, step: dict, job: dict, repository: str) -> tuple[st
     file = values["file"]
     require(file.endswith(("Dockerfile", "Dockerfile.migrations", "Dockerfile.ci")), "not a reviewed Dockerfile")
     target = values.get("target", "")
-    runtime_targets = set(re.findall(r"^FROM runtime AS ([a-z_]+)$", (root / file).read_text(), re.M))
-    require(target == "" or target in runtime_targets, "reader build may not export an intermediate source stage")
+    if target == SELFHOST_PR_TARGET:
+        require(
+            file == "services/Dockerfile"
+            and workflow_path == ".github/workflows/ci.yml"
+            and step.get("id") == "public_selfhost_image"
+            and step.get("if") == "matrix.lane == 'selfhost'"
+            and values.get("load") == "true"
+            and values.get("push") == "false"
+            and values.get("tags") == "marty-selfhost-public:contract"
+            and not values.get("outputs")
+            and not values.get("cache-to"),
+            "self-host PR target requires the reviewed local-only CI step",
+        )
+        reviewed_file(root, file, SELFHOST_PR_RECIPE_SHA256)
+    else:
+        runtime_targets = set(re.findall(r"^FROM runtime AS ([a-z_]+)$", (root / file).read_text(), re.M))
+        require(target == "" or target in runtime_targets, "reader build may not export an intermediate source stage")
     require(not any(values.get(key) for key in ("secrets", "secret-files", "ssh", "build-contexts")), "unreviewed Docker credential/context inputs")
     bindings = set(str(values.get("secret-envs", "")).splitlines())
     require("private_forks_read_token=" + TOKEN in bindings, "missing dedicated fetch secret")
@@ -420,7 +449,7 @@ def workflow_secret_findings(
                 require(len(refs) == 1, "reader step must not receive other repository secrets")
                 require(refs[0][0] in {("env", TOKEN), ("with", "private-forks-read-token")}, "reader must use its dedicated step input")
                 if step.get("uses"):
-                    path, activation = docker_fetch(root, step, job, repository)
+                    path, activation = docker_fetch(root, step, job, repository, workflow_path=workflow_path)
                 else:
                     defaults = {**document.get("defaults", {}).get("run", {}), **job.get("defaults", {}).get("run", {})}
                     require(step.get("working-directory", defaults.get("working-directory", "${{ github.workspace }}")) == "${{ github.workspace }}", "fetch inherits an unreviewed working directory")

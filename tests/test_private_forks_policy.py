@@ -899,6 +899,46 @@ class PrivateForkPolicyTests(unittest.TestCase):
         self.fetch["with"]["target"] = "rust-service-builder"
         self.reject("intermediate source stage")
 
+    def test_selfhost_pr_target_requires_exact_local_only_step(self):
+        self.docker_fixture()
+        file = self.root / "services/Dockerfile"
+        recipe = hashlib.sha256(file.read_bytes()).hexdigest()
+        script = self.root / policy.SELFHOST_PR_SCRIPT
+        script.parent.mkdir(parents=True, exist_ok=True)
+        script.write_bytes(b"#!/bin/sh\n")
+        script_hash = hashlib.sha256(script.read_bytes()).hexdigest()
+        self.fetch.update(id="public_selfhost_image", **{"if": "matrix.lane == 'selfhost'"})
+        self.fetch["with"].update(
+            target=policy.SELFHOST_PR_TARGET, load="true", push="false",
+            tags="marty-selfhost-public:contract",
+        )
+        self.fetch["with"].pop("cache-to", None)
+        self.fetch["with"].pop("outputs", None)
+        with mock.patch.object(policy, "SELFHOST_PR_RECIPE_SHA256", recipe), mock.patch.object(
+            policy, "SELFHOST_PR_SCRIPT_SHA256", script_hash
+        ):
+            def check(step=None, workflow_path=".github/workflows/ci.yml"):
+                return policy.docker_fetch(
+                    self.root, self.fetch if step is None else step, self.job, "ElevenID/marty-ui",
+                    workflow_path=workflow_path,
+                )
+
+            self.assertEqual((policy.HELPER, policy.FLAG), check())
+            for key, value in (
+                ("push", "true"), ("load", "false"), ("outputs", "type=local,dest=out"),
+                ("cache-to", "type=gha,scope=unreviewed"), ("tags", "other:latest"),
+            ):
+                with self.subTest(key=key):
+                    changed = copy.deepcopy(self.fetch)
+                    changed["with"][key] = value
+                    with self.assertRaisesRegex(ValueError, "reviewed local-only CI step"):
+                        check(changed)
+            with self.assertRaisesRegex(ValueError, "reviewed local-only CI step"):
+                check(workflow_path=".github/workflows/cd.yml")
+            script.write_bytes(b"#!/bin/sh\nexit 1\n")
+            with self.assertRaisesRegex(ValueError, "reviewed file changed: scripts/build-rust-service-binaries.sh"):
+                check()
+
     def test_other_action_or_dockerfile_is_rejected(self):
         self.docker_fixture()
         self.fetch["uses"] = "someone/action@" + "a" * 40
