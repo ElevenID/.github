@@ -331,7 +331,10 @@ def docker_fetch(
             file == "services/Dockerfile"
             and workflow_path == ".github/workflows/ci.yml"
             and step.get("id") == "public_selfhost_image"
-            and step.get("if") == "matrix.lane == 'selfhost'"
+            and step.get("if") in (
+                "matrix.lane == 'selfhost'",
+                "matrix.lane == 'selfhost' && steps.selfhost_service_build_input.outputs.donor == ''",
+            )
             and values.get("load") == "true"
             and values.get("push") == "false"
             and values.get("tags") == "marty-selfhost-public:contract"

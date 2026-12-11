@@ -924,6 +924,12 @@ class PrivateForkPolicyTests(unittest.TestCase):
                 )
 
             self.assertEqual((policy.HELPER, policy.FLAG), check())
+            fallback = copy.deepcopy(self.fetch)
+            fallback["if"] = "matrix.lane == 'selfhost' && steps.selfhost_service_build_input.outputs.donor == ''"
+            self.assertEqual((policy.HELPER, policy.FLAG), check(fallback))
+            fallback["if"] = "matrix.lane == 'selfhost' || steps.selfhost_service_build_input.outputs.donor == ''"
+            with self.assertRaisesRegex(ValueError, "reviewed local-only CI step"):
+                check(fallback)
             for key, value in (
                 ("push", "true"), ("load", "false"), ("outputs", "type=local,dest=out"),
                 ("cache-to", "type=gha,scope=unreviewed"), ("tags", "other:latest"),
