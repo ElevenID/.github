@@ -72,7 +72,7 @@ SELFHOST_PR_TARGET = (
 
 # The ordinary shared-build export contains only the reviewed executable files.
 COLD_PR_RECIPE_SHA256 = "0ff3fca1b95db535de1d628b449064b10667b03aef8d78d9112ae0db304e3cab"
-PARALLEL_COLD_RECIPE_SHA256 = "d4d1735afaa1047d7bb8a97990eda1ac921ef621fbdfec42d8c00fa82826dcc6"
+PARALLEL_COLD_RECIPE_SHA256 = "118c567ff79bbdfa152abbb104c6a8148a3e184155f3499a81fe2f0a982a43d4"
 PARALLEL_COLD_SCRIPT_SHA256 = "fe680b7ab8ced45527582c109e3409457d2ea7ae6638019f009024933c4a50a9"
 COLD_PR_TARGET = (
     "${{ github.event_name == 'pull_request' && 'rust-service-ci-primary-export' "
