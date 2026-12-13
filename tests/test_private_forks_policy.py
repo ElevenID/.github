@@ -995,6 +995,45 @@ class PrivateForkPolicyTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "reviewed file changed: scripts/build-rust-service-binaries.sh"):
                 check()
 
+    def test_parallel_cold_compile_requires_its_own_reviewed_script(self):
+        self.docker_fixture()
+        file = self.root / "services/Dockerfile"
+        file.write_bytes(file.read_bytes() + b"\n# parallel fixture\n")
+        recipe = hashlib.sha256(file.read_bytes()).hexdigest()
+        script = self.root / policy.SELFHOST_PR_SCRIPT
+        script.parent.mkdir(parents=True, exist_ok=True)
+        previous_script = b"#!/bin/sh\n"
+        parallel_script = b"#!/bin/sh\n# parallel fixture\n"
+        script.write_bytes(parallel_script)
+        script_hash = hashlib.sha256(parallel_script).hexdigest()
+        self.fetch.update(id="shared_cold_donor", **{"if": "needs.changes.outputs.shared_cold_images == 'true'"})
+        values = self.fetch["with"]
+        for name in ("cache-from", "cache-to", "load", "tags", "sbom"):
+            values.pop(name, None)
+        self.fetch["env"]["DOCKER_BUILD_RECORD_UPLOAD"] = "false"
+        values.update(target=policy.COLD_PR_TARGET, outputs=policy.COLD_PR_OUTPUT,
+                      platforms="linux/amd64", push="false", provenance="false")
+
+        def check():
+            return policy.docker_fetch(self.root, self.fetch, self.job, "ElevenID/marty-ui",
+                                       workflow_path=".github/workflows/ci.yml")
+
+        with mock.patch.multiple(policy, PARALLEL_COLD_RECIPE_SHA256=recipe,
+                                 PARALLEL_COLD_SCRIPT_SHA256=script_hash,
+                                 SELFHOST_PR_SCRIPT_SHA256=hashlib.sha256(previous_script).hexdigest()), mock.patch.dict(
+            policy.DOCKER_FILE_ALTERNATES, {"services/Dockerfile": (recipe,)}
+        ):
+            self.assertEqual((policy.HELPER, policy.FLAG), check())
+            script.write_bytes(previous_script)
+            with self.assertRaisesRegex(ValueError, "reviewed file changed: scripts/build-rust-service-binaries.sh"):
+                check()
+            script.write_bytes(parallel_script)
+            for stage in ("rust-service-approval-builder", "rust-service-delegated-use-builder"):
+                with self.subTest(stage=stage):
+                    values["target"] = stage
+                    with self.assertRaisesRegex(ValueError, "intermediate source stage"):
+                        check()
+
     def test_other_action_or_dockerfile_is_rejected(self):
         self.docker_fixture()
         self.fetch["uses"] = "someone/action@" + "a" * 40
