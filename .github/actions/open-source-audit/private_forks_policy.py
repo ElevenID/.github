@@ -73,6 +73,7 @@ SELFHOST_PR_TARGET = (
 # The ordinary shared-build export contains only the reviewed executable files.
 COLD_PR_RECIPE_SHA256 = "0ff3fca1b95db535de1d628b449064b10667b03aef8d78d9112ae0db304e3cab"
 PARALLEL_COLD_RECIPE_SHA256 = "118c567ff79bbdfa152abbb104c6a8148a3e184155f3499a81fe2f0a982a43d4"
+SHARED_UBUNTU_COLD_RECIPE_SHA256 = "66d23e392254879924763fe33468f87aee13478727a12f33f1f181f40c5466a9"
 PARALLEL_COLD_SCRIPT_SHA256 = "fe680b7ab8ced45527582c109e3409457d2ea7ae6638019f009024933c4a50a9"
 COLD_PR_TARGET = (
     "${{ github.event_name == 'pull_request' && 'rust-service-ci-primary-export' "
@@ -83,6 +84,7 @@ COLD_PR_OUTPUT = "type=local,dest=${{ runner.temp }}/shared-cold-service-runtime
 # Exact recipe/context bytes; no caller-selected exemption.
 DOCKER_FILE_ALTERNATES = {
     "services/Dockerfile.migrations": (
+        "02e72816e89bbc36e4a6951e279680550c27fc8af5de3e6a926df9e36f0d2338",
         "369c96dba90841deca1cbba6f73c36b1cf24ccc5e3578269959f99669c5e83d4",  # Reviewed signed Ubuntu 26.04 build base.
         "e93f7ce8c855dd932696507e0007b82418e768ca05ed39b1bafd025d349313d2",  # Reviewed Ubuntu 26.04 runtime.
         "d829a866e1b0fccaa9f5ec70b84ba79d22791bc1f5406584fc6ae9ded09327db",  # Reviewed application source label argument.
@@ -90,6 +92,7 @@ DOCKER_FILE_ALTERNATES = {
         "782c9c5be7a391c233ac5c457c19e7967f851c455038ef66000534616732985a",
     ),
     'services/Dockerfile': (
+        SHARED_UBUNTU_COLD_RECIPE_SHA256,
         SELFHOST_PR_RECIPE_SHA256,
         COLD_PR_RECIPE_SHA256,
         PARALLEL_COLD_RECIPE_SHA256,
@@ -105,6 +108,7 @@ DOCKER_FILE_ALTERNATES = {
         'dca5ba4106b4058d8c360fd87fa3c4a862989b3fbf4f9e27070cd0b7fda6833e',
     ),
     'rust/services/Dockerfile.ci': (
+        "0ab0a09bbf0616774200579ffee4f71be65645838683d6941ec55effd327a845",
         "516c95f70c1a3779441aa40301ccc9d78e95af03ffa22ac2b473096451d56ff2",  # Reviewed signed Ubuntu 26.04 build base.
         "2bed94897eadafd70440a5124ad6d91d70589412297ca06aab5ab93b51a66f5a",  # Reviewed Ubuntu 26.04 runtime.
         '770582c066aa6b2d25d9f43fdc1f3f6f3acac8eb0b521399544ecf9d8bca97bb',  # Pinned cargo-chef release binary.
@@ -308,7 +312,7 @@ def docker_fetch(
         alternates = DOCKER_FILE_ALTERNATES.get(path, ())
         actual = reviewed_file(root, path, digest, approved_alternates=alternates)
         if path == "services/Dockerfile":
-            if actual == PARALLEL_COLD_RECIPE_SHA256:
+            if actual in {PARALLEL_COLD_RECIPE_SHA256, SHARED_UBUNTU_COLD_RECIPE_SHA256}:
                 reviewed_file(root, SELFHOST_PR_SCRIPT, PARALLEL_COLD_SCRIPT_SHA256)
             elif actual in {SELFHOST_PR_RECIPE_SHA256, COLD_PR_RECIPE_SHA256}:
                 reviewed_file(root, SELFHOST_PR_SCRIPT, SELFHOST_PR_SCRIPT_SHA256)
@@ -358,7 +362,8 @@ def docker_fetch(
             "self-host PR target requires the reviewed local-only CI step",
         )
         reviewed_file(root, file, SELFHOST_PR_RECIPE_SHA256,
-                      approved_alternates=(COLD_PR_RECIPE_SHA256, PARALLEL_COLD_RECIPE_SHA256))
+                      approved_alternates=(COLD_PR_RECIPE_SHA256, PARALLEL_COLD_RECIPE_SHA256,
+                                           SHARED_UBUNTU_COLD_RECIPE_SHA256))
     elif target == COLD_PR_TARGET:
         require(
             file == "services/Dockerfile"
@@ -373,7 +378,8 @@ def docker_fetch(
             and not any(values.get(key) for key in ("load", "tags", "cache-from", "cache-to", "labels", "sbom")),
             "cold PR export requires the reviewed local-only CI step",
         )
-        reviewed_file(root, file, COLD_PR_RECIPE_SHA256, approved_alternates=(PARALLEL_COLD_RECIPE_SHA256,))
+        reviewed_file(root, file, COLD_PR_RECIPE_SHA256, approved_alternates=(PARALLEL_COLD_RECIPE_SHA256,
+                                           SHARED_UBUNTU_COLD_RECIPE_SHA256))
     else:
         runtime_targets = set(re.findall(r"^FROM runtime AS ([a-z_]+)$", (root / file).read_text(), re.M))
         require(target == "" or target in runtime_targets, "reader build may not export an intermediate source stage")
