@@ -70,6 +70,14 @@ SELFHOST_PR_TARGET = (
     "&& 'selfhost-issuance-acceptance' || 'rust-service-runtime-full' }}"
 )
 
+# The ordinary shared-build export contains only the reviewed executable files.
+COLD_PR_RECIPE_SHA256 = "0ff3fca1b95db535de1d628b449064b10667b03aef8d78d9112ae0db304e3cab"
+COLD_PR_TARGET = (
+    "${{ github.event_name == 'pull_request' && 'rust-service-ci-primary-export' "
+    "|| 'rust-service-runtime-full' }}"
+)
+COLD_PR_OUTPUT = "type=local,dest=${{ runner.temp }}/shared-cold-service-runtime"
+
 # Exact recipe/context bytes; no caller-selected exemption.
 DOCKER_FILE_ALTERNATES = {
     "services/Dockerfile.migrations": (
@@ -81,6 +89,7 @@ DOCKER_FILE_ALTERNATES = {
     ),
     'services/Dockerfile': (
         SELFHOST_PR_RECIPE_SHA256,
+        COLD_PR_RECIPE_SHA256,
         "c98145961fc63c0a0b8e652c6add98d4c147b86247c4249071e127db7754135f",  # Reviewed signed Ubuntu 26.04 build base.
         "6432f69d980e83987dbb0ecabb0fce206f2ea0975e5d1a48765aeff0cb4f569a",  # Reviewed Ubuntu 26.04 runtime.
         "a5da168215939a2202a0deb01db9d78f1c671f7446d6eb365b7db071ff2bcc6b",  # Pinned cargo-chef and application source label.
@@ -295,7 +304,7 @@ def docker_fetch(
         # Original approvals and the source-reader checks remain in force.
         alternates = DOCKER_FILE_ALTERNATES.get(path, ())
         actual = reviewed_file(root, path, digest, approved_alternates=alternates)
-        if path == "services/Dockerfile" and actual == SELFHOST_PR_RECIPE_SHA256:
+        if path == "services/Dockerfile" and actual in {SELFHOST_PR_RECIPE_SHA256, COLD_PR_RECIPE_SHA256}:
             reviewed_file(root, SELFHOST_PR_SCRIPT, SELFHOST_PR_SCRIPT_SHA256)
     values = step.get("with", {})
     if step["uses"] == PRODUCT_ACTION:
@@ -342,7 +351,22 @@ def docker_fetch(
             and not values.get("cache-to"),
             "self-host PR target requires the reviewed local-only CI step",
         )
-        reviewed_file(root, file, SELFHOST_PR_RECIPE_SHA256)
+        reviewed_file(root, file, SELFHOST_PR_RECIPE_SHA256, approved_alternates=(COLD_PR_RECIPE_SHA256,))
+    elif target == COLD_PR_TARGET:
+        require(
+            file == "services/Dockerfile"
+            and workflow_path == ".github/workflows/ci.yml"
+            and step.get("id") == "shared_cold_donor"
+            and step.get("if") == "needs.changes.outputs.shared_cold_images == 'true'"
+            and env.get("DOCKER_BUILD_RECORD_UPLOAD") == "false"
+            and values.get("platforms") == "linux/amd64"
+            and values.get("outputs") == COLD_PR_OUTPUT
+            and values.get("push") == "false"
+            and values.get("provenance") == "false"
+            and not any(values.get(key) for key in ("load", "tags", "cache-from", "cache-to", "labels", "sbom")),
+            "cold PR export requires the reviewed local-only CI step",
+        )
+        reviewed_file(root, file, COLD_PR_RECIPE_SHA256)
     else:
         runtime_targets = set(re.findall(r"^FROM runtime AS ([a-z_]+)$", (root / file).read_text(), re.M))
         require(target == "" or target in runtime_targets, "reader build may not export an intermediate source stage")
