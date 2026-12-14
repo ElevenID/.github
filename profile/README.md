@@ -18,6 +18,7 @@ and integrate its Gateway API into their applications.
 | Project | What it provides |
 | --- | --- |
 | [Marty Application](https://github.com/ElevenID/marty-ui) | Operator console and Gateway API for issuance and presentation |
+| [Marty CLI](https://github.com/ElevenID/marty-cli) | Native command-line client and Rust/WebAssembly API client |
 | [Marty Core](https://github.com/ElevenID/marty-core) | Rust libraries for verification, cryptography, status lists, and secure storage |
 | [Marty Credentials](https://github.com/ElevenID/marty-credentials) | Rust and WebAssembly credential bindings |
 | [Marty Authenticator](https://github.com/ElevenID/marty-authenticator) | Android and iOS credential wallet and authenticator |
