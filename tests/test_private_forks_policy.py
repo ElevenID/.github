@@ -1045,6 +1045,8 @@ class PrivateForkPolicyTests(unittest.TestCase):
         digests = {name: hashlib.sha256(data).hexdigest() for name, data in paths.items()}
         retained_wrapper = paths[policy.RELEASE_SEED_WRAPPER] + b"export SCCACHE_IDLE_TIMEOUT=0\n"
         retained_digest = hashlib.sha256(retained_wrapper).hexdigest()
+        aligned_reader = paths[policy.RELEASE_SEED_READER] + b"# production Cargo environment\n"
+        aligned_reader_digest = hashlib.sha256(aligned_reader).hexdigest()
         original = {}
         for name, data in paths.items():
             path = self.root / name
@@ -1071,6 +1073,7 @@ class PrivateForkPolicyTests(unittest.TestCase):
                                  RELEASE_SEED_WRAPPER_SHA256=digests[policy.RELEASE_SEED_WRAPPER],
                                  RELEASE_SEED_LIFETIME_WRAPPER_SHA256=retained_digest,
                                  RELEASE_SEED_READER_SHA256=digests[policy.RELEASE_SEED_READER],
+                                 RELEASE_SEED_ALIGNED_READER_SHA256=aligned_reader_digest,
                                  NARROW_COLD_PR_SCRIPT_SHA256=digests[policy.SELFHOST_PR_SCRIPT]), mock.patch.dict(
             policy.DOCKER_FILE_ALTERNATES,
             {"services/Dockerfile": (digests["services/Dockerfile"],),
@@ -1080,6 +1083,9 @@ class PrivateForkPolicyTests(unittest.TestCase):
             (self.root / policy.RELEASE_SEED_WRAPPER).write_bytes(retained_wrapper)
             self.assertEqual((policy.HELPER, policy.FLAG), check())
             (self.root / policy.RELEASE_SEED_WRAPPER).write_bytes(paths[policy.RELEASE_SEED_WRAPPER])
+            (self.root / policy.RELEASE_SEED_READER).write_bytes(aligned_reader)
+            self.assertEqual((policy.HELPER, policy.FLAG), check())
+            (self.root / policy.RELEASE_SEED_READER).write_bytes(paths[policy.RELEASE_SEED_READER])
             values["build-contexts"] = "arbitrary=."
             with self.assertRaisesRegex(ValueError, "unreviewed Docker credential/context inputs"):
                 check()
