@@ -75,6 +75,8 @@ COLD_PR_RECIPE_SHA256 = "0ff3fca1b95db535de1d628b449064b10667b03aef8d78d9112ae0d
 PARALLEL_COLD_RECIPE_SHA256 = "118c567ff79bbdfa152abbb104c6a8148a3e184155f3499a81fe2f0a982a43d4"
 SHARED_UBUNTU_COLD_RECIPE_SHA256 = "66d23e392254879924763fe33468f87aee13478727a12f33f1f181f40c5466a9"
 PARALLEL_COLD_SCRIPT_SHA256 = "fe680b7ab8ced45527582c109e3409457d2ea7ae6638019f009024933c4a50a9"
+NARROW_COLD_PR_RECIPE_SHA256 = "6eceaff90f5e70ac4a7f45a8c7fec56ee2c97fa614ab53e42555b8ae9ac6cfea"
+NARROW_COLD_PR_SCRIPT_SHA256 = "c3522dbfcfe7e9157f1b348239e3514d6c6aa15d2ddaf44c79968c57a89542a2"
 COLD_PR_TARGET = (
     "${{ github.event_name == 'pull_request' && 'rust-service-ci-primary-export' "
     "|| 'rust-service-runtime-full' }}"
@@ -93,6 +95,7 @@ DOCKER_FILE_ALTERNATES = {
         "782c9c5be7a391c233ac5c457c19e7967f851c455038ef66000534616732985a",
     ),
     'services/Dockerfile': (
+        NARROW_COLD_PR_RECIPE_SHA256,
         SHARED_UBUNTU_COLD_RECIPE_SHA256,
         SELFHOST_PR_RECIPE_SHA256,
         COLD_PR_RECIPE_SHA256,
@@ -313,7 +316,9 @@ def docker_fetch(
         alternates = DOCKER_FILE_ALTERNATES.get(path, ())
         actual = reviewed_file(root, path, digest, approved_alternates=alternates)
         if path == "services/Dockerfile":
-            if actual in {PARALLEL_COLD_RECIPE_SHA256, SHARED_UBUNTU_COLD_RECIPE_SHA256}:
+            if actual == NARROW_COLD_PR_RECIPE_SHA256:
+                reviewed_file(root, SELFHOST_PR_SCRIPT, NARROW_COLD_PR_SCRIPT_SHA256)
+            elif actual in {PARALLEL_COLD_RECIPE_SHA256, SHARED_UBUNTU_COLD_RECIPE_SHA256}:
                 reviewed_file(root, SELFHOST_PR_SCRIPT, PARALLEL_COLD_SCRIPT_SHA256)
             elif actual in {SELFHOST_PR_RECIPE_SHA256, COLD_PR_RECIPE_SHA256}:
                 reviewed_file(root, SELFHOST_PR_SCRIPT, SELFHOST_PR_SCRIPT_SHA256)
@@ -364,7 +369,7 @@ def docker_fetch(
         )
         reviewed_file(root, file, SELFHOST_PR_RECIPE_SHA256,
                       approved_alternates=(COLD_PR_RECIPE_SHA256, PARALLEL_COLD_RECIPE_SHA256,
-                                           SHARED_UBUNTU_COLD_RECIPE_SHA256))
+                                           SHARED_UBUNTU_COLD_RECIPE_SHA256, NARROW_COLD_PR_RECIPE_SHA256))
     elif target == COLD_PR_TARGET:
         require(
             file == "services/Dockerfile"
@@ -380,7 +385,7 @@ def docker_fetch(
             "cold PR export requires the reviewed local-only CI step",
         )
         reviewed_file(root, file, COLD_PR_RECIPE_SHA256, approved_alternates=(PARALLEL_COLD_RECIPE_SHA256,
-                                           SHARED_UBUNTU_COLD_RECIPE_SHA256))
+                                           SHARED_UBUNTU_COLD_RECIPE_SHA256, NARROW_COLD_PR_RECIPE_SHA256))
     else:
         runtime_targets = set(re.findall(r"^FROM runtime AS ([a-z_]+)$", (root / file).read_text(), re.M))
         require(target == "" or target in runtime_targets, "reader build may not export an intermediate source stage")
