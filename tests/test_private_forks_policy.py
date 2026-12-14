@@ -1034,6 +1034,65 @@ class PrivateForkPolicyTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "intermediate source stage"):
                         check()
 
+    def test_release_seed_context_requires_exact_recipe_and_preceding_signed_restore(self):
+        self.docker_fixture()
+        paths = {
+            "services/Dockerfile": b"# approved optional named context\n",
+            policy.RELEASE_SEED_WRAPPER: b"#!/bin/sh\n# compiler digest checked\n",
+            policy.RELEASE_SEED_READER: b"# signed restore\n",
+            policy.SELFHOST_PR_SCRIPT: b"#!/bin/sh\n",
+        }
+        digests = {name: hashlib.sha256(data).hexdigest() for name, data in paths.items()}
+        original = {}
+        for name, data in paths.items():
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if path.exists():
+                original[name] = path.read_bytes()
+            path.write_bytes(data)
+        self.fetch.update(id="shared_cold_donor", **{"if": "needs.changes.outputs.shared_cold_images == 'true'"})
+        values = self.fetch["with"]
+        for name in ("cache-from", "cache-to", "load", "tags", "sbom"):
+            values.pop(name, None)
+        self.fetch["env"]["DOCKER_BUILD_RECORD_UPLOAD"] = "false"
+        values.update(target=policy.COLD_PR_TARGET, outputs=policy.COLD_PR_OUTPUT,
+                      platforms="linux/amd64", push="false", provenance="false")
+        values["build-contexts"] = policy.RELEASE_SEED_CONTEXT
+        restore = copy.deepcopy(policy.RELEASE_SEED_RESTORE)
+        self.job["steps"] = [self.check, restore, self.fetch]
+
+        def check():
+            return policy.docker_fetch(self.root, self.fetch, self.job, "ElevenID/marty-ui",
+                                       workflow_path=".github/workflows/ci.yml")
+
+        with mock.patch.multiple(policy, RELEASE_SEED_RECIPE_SHA256=digests["services/Dockerfile"],
+                                 RELEASE_SEED_WRAPPER_SHA256=digests[policy.RELEASE_SEED_WRAPPER],
+                                 RELEASE_SEED_READER_SHA256=digests[policy.RELEASE_SEED_READER],
+                                 NARROW_COLD_PR_SCRIPT_SHA256=digests[policy.SELFHOST_PR_SCRIPT]), mock.patch.dict(
+            policy.DOCKER_FILE_ALTERNATES,
+            {name: (digests[name],) for name in ("services/Dockerfile", policy.RELEASE_SEED_WRAPPER)}
+        ):
+            self.assertEqual((policy.HELPER, policy.FLAG), check())
+            values["build-contexts"] = "arbitrary=."
+            with self.assertRaisesRegex(ValueError, "unreviewed Docker credential/context inputs"):
+                check()
+            values["build-contexts"] = policy.RELEASE_SEED_CONTEXT
+            self.job["steps"] = [self.check, self.fetch, restore]
+            with self.assertRaisesRegex(ValueError, "preceding protected signed restore"):
+                check()
+            self.job["steps"] = [self.check, restore, self.fetch]
+            restore["run"] = "exit 0"
+            with self.assertRaisesRegex(ValueError, "preceding protected signed restore"):
+                check()
+            restore.update(policy.RELEASE_SEED_RESTORE)
+            (self.root / policy.RELEASE_SEED_READER).write_text("unreviewed reader")
+            with self.assertRaisesRegex(ValueError, "reviewed file changed: scripts/ci/public_rust_cache.py"):
+                check()
+            (self.root / policy.RELEASE_SEED_READER).write_bytes(paths[policy.RELEASE_SEED_READER])
+            (self.root / policy.RELEASE_SEED_WRAPPER).write_bytes(original[policy.RELEASE_SEED_WRAPPER])
+            with self.assertRaisesRegex(ValueError, "reviewed file changed: scripts/ci/run-public-rust-build.sh"):
+                check()
+
     def test_other_action_or_dockerfile_is_rejected(self):
         self.docker_fixture()
         self.fetch["uses"] = "someone/action@" + "a" * 40

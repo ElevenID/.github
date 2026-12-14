@@ -83,6 +83,21 @@ COLD_PR_TARGET = (
 )
 COLD_PR_OUTPUT = "type=local,dest=${{ runner.temp }}/shared-cold-service-runtime"
 
+# The protected App build may consume this independently verified public compiler seed.
+RELEASE_SEED_RECIPE_SHA256 = "aad58b01ff27f34f4580157f71b821efcb7ec761bf3be4f4a6b5961c83442d43"
+RELEASE_SEED_WRAPPER = "scripts/ci/run-public-rust-build.sh"
+RELEASE_SEED_WRAPPER_SHA256 = "b1232836e594ea2c807f7b880a2d1c8a916117cb8ada14aaec1229788dd3596a"
+RELEASE_SEED_READER = "scripts/ci/public_rust_cache.py"
+RELEASE_SEED_READER_SHA256 = "b9eadb9187abd394f8e77facffd5fd3865b35307b791422a3344c47a0fc008bc"
+RELEASE_SEED_CONTEXT = "${{ steps.release_seed_context.outputs.restored == 'true' && format('marty-release-compiler-seed={0}/marty-release-seed', runner.temp) || '' }}"
+RELEASE_SEED_RESTORE = {
+    'name': 'Restore the signed public release compiler seed',
+    'id': 'release_seed_context',
+    'if': "github.event_name == 'merge_group' && needs.changes.outputs.shared_cold_images == 'true' && vars.PRIVATE_FORKS_ENABLED == 'true'",
+    'env': {'GH_TOKEN': '${{ github.token }}'},
+    'run': 'python3 scripts/ci/public_rust_cache.py restore-release-context --repository "$GITHUB_REPOSITORY" --output "$RUNNER_TEMP/marty-release-seed"',
+}
+
 # Exact recipe/context bytes; no caller-selected exemption.
 DOCKER_FILE_ALTERNATES = {
     "services/Dockerfile.migrations": (
@@ -94,7 +109,9 @@ DOCKER_FILE_ALTERNATES = {
         "3e7aa6d6c89b2cd93966b1eafd94930102ec2c55390d52cbe6d96c77abe93b4c",
         "782c9c5be7a391c233ac5c457c19e7967f851c455038ef66000534616732985a",
     ),
+    RELEASE_SEED_WRAPPER: (RELEASE_SEED_WRAPPER_SHA256,),
     'services/Dockerfile': (
+        RELEASE_SEED_RECIPE_SHA256,
         NARROW_COLD_PR_RECIPE_SHA256,
         SHARED_UBUNTU_COLD_RECIPE_SHA256,
         SELFHOST_PR_RECIPE_SHA256,
@@ -315,8 +332,14 @@ def docker_fetch(
         # Original approvals and the source-reader checks remain in force.
         alternates = DOCKER_FILE_ALTERNATES.get(path, ())
         actual = reviewed_file(root, path, digest, approved_alternates=alternates)
+        if path == RELEASE_SEED_WRAPPER and actual == RELEASE_SEED_WRAPPER_SHA256:
+            reviewed_file(root, "services/Dockerfile", RELEASE_SEED_RECIPE_SHA256)
         if path == "services/Dockerfile":
-            if actual == NARROW_COLD_PR_RECIPE_SHA256:
+            if actual == RELEASE_SEED_RECIPE_SHA256:
+                reviewed_file(root, RELEASE_SEED_WRAPPER, RELEASE_SEED_WRAPPER_SHA256)
+                reviewed_file(root, RELEASE_SEED_READER, RELEASE_SEED_READER_SHA256)
+                reviewed_file(root, SELFHOST_PR_SCRIPT, NARROW_COLD_PR_SCRIPT_SHA256)
+            elif actual == NARROW_COLD_PR_RECIPE_SHA256:
                 reviewed_file(root, SELFHOST_PR_SCRIPT, NARROW_COLD_PR_SCRIPT_SHA256)
             elif actual in {PARALLEL_COLD_RECIPE_SHA256, SHARED_UBUNTU_COLD_RECIPE_SHA256}:
                 reviewed_file(root, SELFHOST_PR_SCRIPT, PARALLEL_COLD_SCRIPT_SHA256)
@@ -369,7 +392,8 @@ def docker_fetch(
         )
         reviewed_file(root, file, SELFHOST_PR_RECIPE_SHA256,
                       approved_alternates=(COLD_PR_RECIPE_SHA256, PARALLEL_COLD_RECIPE_SHA256,
-                                           SHARED_UBUNTU_COLD_RECIPE_SHA256, NARROW_COLD_PR_RECIPE_SHA256))
+                                           SHARED_UBUNTU_COLD_RECIPE_SHA256, NARROW_COLD_PR_RECIPE_SHA256,
+                                           RELEASE_SEED_RECIPE_SHA256))
     elif target == COLD_PR_TARGET:
         require(
             file == "services/Dockerfile"
@@ -385,11 +409,21 @@ def docker_fetch(
             "cold PR export requires the reviewed local-only CI step",
         )
         reviewed_file(root, file, COLD_PR_RECIPE_SHA256, approved_alternates=(PARALLEL_COLD_RECIPE_SHA256,
-                                           SHARED_UBUNTU_COLD_RECIPE_SHA256, NARROW_COLD_PR_RECIPE_SHA256))
+                                           SHARED_UBUNTU_COLD_RECIPE_SHA256, NARROW_COLD_PR_RECIPE_SHA256,
+                                           RELEASE_SEED_RECIPE_SHA256))
     else:
         runtime_targets = set(re.findall(r"^FROM runtime AS ([a-z_]+)$", (root / file).read_text(), re.M))
         require(target == "" or target in runtime_targets, "reader build may not export an intermediate source stage")
-    require(not any(values.get(key) for key in ("secrets", "secret-files", "ssh", "build-contexts")), "unreviewed Docker credential/context inputs")
+    require(not any(values.get(key) for key in ("secrets", "secret-files", "ssh")),
+            "unreviewed Docker credential/context inputs")
+    if values.get("build-contexts"):
+        require(target == COLD_PR_TARGET and values["build-contexts"] == RELEASE_SEED_CONTEXT,
+                "unreviewed Docker credential/context inputs")
+        reviewed_file(root, "services/Dockerfile", RELEASE_SEED_RECIPE_SHA256)
+        steps = job.get("steps", [])
+        restore = [item for item in steps if item.get("id") == RELEASE_SEED_RESTORE["id"]]
+        require(restore == [RELEASE_SEED_RESTORE] and steps.index(restore[0]) + 1 == steps.index(step),
+                "release compiler context requires the preceding protected signed restore")
     bindings = set(str(values.get("secret-envs", "")).splitlines())
     require("private_forks_read_token=" + TOKEN in bindings, "missing dedicated fetch secret")
     require(bindings <= {"private_forks_read_token=" + TOKEN, "sccache_token=SCCACHE_GHA_RUNTIME_TOKEN", "sccache_url=SCCACHE_GHA_CACHE_URL", "sccache_mode=SCCACHE_GHA_RW_MODE"}, "unreviewed BuildKit secret bindings")
