@@ -1086,16 +1086,34 @@ class PrivateForkPolicyTests(unittest.TestCase):
             (self.root / policy.RELEASE_SEED_READER).write_bytes(aligned_reader)
             self.assertEqual((policy.HELPER, policy.FLAG), check())
             (self.root / policy.RELEASE_SEED_READER).write_bytes(paths[policy.RELEASE_SEED_READER])
+            restore.update(policy.RELEASE_SEED_FIRST_PARTY_RESTORE)
+            (self.root / policy.RELEASE_SEED_READER).write_bytes(aligned_reader)
+            self.assertEqual((policy.HELPER, policy.FLAG), check())
+            reviewed_guard = restore["if"]
+            for unsafe_guard in (
+                reviewed_guard.replace("github.event.pull_request.head.repo.full_name == github.repository && ", ""),
+                reviewed_guard.replace("github.event.pull_request.base.ref == 'main'", "true"),
+                reviewed_guard.replace("github.event_name == 'pull_request'", "github.event_name == 'pull_request_target'"),
+                reviewed_guard.replace("github.repository == 'ElevenID/marty-ui'", "true"),
+                reviewed_guard.replace("vars.PRIVATE_FORKS_ENABLED == 'true'", "true"),
+                reviewed_guard.replace("needs.changes.outputs.shared_cold_images == 'true'", "true"),
+            ):
+                with self.subTest(unsafe_guard=unsafe_guard):
+                    restore["if"] = unsafe_guard
+                    with self.assertRaisesRegex(ValueError, "preceding protected or first-party signed restore"):
+                        check()
+            restore.update(policy.RELEASE_SEED_RESTORE)
+            (self.root / policy.RELEASE_SEED_READER).write_bytes(paths[policy.RELEASE_SEED_READER])
             values["build-contexts"] = "arbitrary=."
             with self.assertRaisesRegex(ValueError, "unreviewed Docker credential/context inputs"):
                 check()
             values["build-contexts"] = policy.RELEASE_SEED_CONTEXT
             self.job["steps"] = [self.check, self.fetch, restore]
-            with self.assertRaisesRegex(ValueError, "preceding protected signed restore"):
+            with self.assertRaisesRegex(ValueError, "preceding protected or first-party signed restore"):
                 check()
             self.job["steps"] = [self.check, restore, self.fetch]
             restore["run"] = "exit 0"
-            with self.assertRaisesRegex(ValueError, "preceding protected signed restore"):
+            with self.assertRaisesRegex(ValueError, "preceding protected or first-party signed restore"):
                 check()
             restore.update(policy.RELEASE_SEED_RESTORE)
             (self.root / policy.RELEASE_SEED_READER).write_text("unreviewed reader")

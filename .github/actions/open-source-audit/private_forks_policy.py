@@ -100,6 +100,16 @@ RELEASE_SEED_RESTORE = {
     'run': 'python3 scripts/ci/public_rust_cache.py restore-release-context --repository "$GITHUB_REPOSITORY" --output "$RUNNER_TEMP/marty-release-seed"',
 }
 
+RELEASE_SEED_FIRST_PARTY_RESTORE = {
+    **RELEASE_SEED_RESTORE,
+    'if': (
+        "(github.event_name == 'merge_group' || (github.event_name == 'pull_request' && "
+        "github.repository == 'ElevenID/marty-ui' && github.event.pull_request.head.repo.full_name == github.repository && "
+        "github.event.pull_request.base.ref == 'main')) && needs.changes.outputs.shared_cold_images == 'true' && "
+        "vars.PRIVATE_FORKS_ENABLED == 'true'"
+    ),
+}
+
 # Exact recipe/context bytes; no caller-selected exemption.
 DOCKER_FILE_ALTERNATES = {
     "services/Dockerfile.migrations": (
@@ -426,8 +436,9 @@ def docker_fetch(
         reviewed_file(root, "services/Dockerfile", RELEASE_SEED_RECIPE_SHA256)
         steps = job.get("steps", [])
         restore = [item for item in steps if item.get("id") == RELEASE_SEED_RESTORE["id"]]
-        require(restore == [RELEASE_SEED_RESTORE] and steps.index(restore[0]) + 1 == steps.index(step),
-                "release compiler context requires the preceding protected signed restore")
+        require(len(restore) == 1 and restore[0] in (RELEASE_SEED_RESTORE, RELEASE_SEED_FIRST_PARTY_RESTORE)
+                and steps.index(restore[0]) + 1 == steps.index(step),
+                "release compiler context requires the preceding protected or first-party signed restore")
     bindings = set(str(values.get("secret-envs", "")).splitlines())
     require("private_forks_read_token=" + TOKEN in bindings, "missing dedicated fetch secret")
     require(bindings <= {"private_forks_read_token=" + TOKEN, "sccache_token=SCCACHE_GHA_RUNTIME_TOKEN", "sccache_url=SCCACHE_GHA_CACHE_URL", "sccache_mode=SCCACHE_GHA_RW_MODE"}, "unreviewed BuildKit secret bindings")
