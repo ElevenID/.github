@@ -1043,6 +1043,8 @@ class PrivateForkPolicyTests(unittest.TestCase):
             policy.SELFHOST_PR_SCRIPT: b"#!/bin/sh\n",
         }
         digests = {name: hashlib.sha256(data).hexdigest() for name, data in paths.items()}
+        retained_wrapper = paths[policy.RELEASE_SEED_WRAPPER] + b"export SCCACHE_IDLE_TIMEOUT=0\n"
+        retained_digest = hashlib.sha256(retained_wrapper).hexdigest()
         original = {}
         for name, data in paths.items():
             path = self.root / name
@@ -1067,12 +1069,17 @@ class PrivateForkPolicyTests(unittest.TestCase):
 
         with mock.patch.multiple(policy, RELEASE_SEED_RECIPE_SHA256=digests["services/Dockerfile"],
                                  RELEASE_SEED_WRAPPER_SHA256=digests[policy.RELEASE_SEED_WRAPPER],
+                                 RELEASE_SEED_LIFETIME_WRAPPER_SHA256=retained_digest,
                                  RELEASE_SEED_READER_SHA256=digests[policy.RELEASE_SEED_READER],
                                  NARROW_COLD_PR_SCRIPT_SHA256=digests[policy.SELFHOST_PR_SCRIPT]), mock.patch.dict(
             policy.DOCKER_FILE_ALTERNATES,
-            {name: (digests[name],) for name in ("services/Dockerfile", policy.RELEASE_SEED_WRAPPER)}
+            {"services/Dockerfile": (digests["services/Dockerfile"],),
+             policy.RELEASE_SEED_WRAPPER: (digests[policy.RELEASE_SEED_WRAPPER], retained_digest)}
         ):
             self.assertEqual((policy.HELPER, policy.FLAG), check())
+            (self.root / policy.RELEASE_SEED_WRAPPER).write_bytes(retained_wrapper)
+            self.assertEqual((policy.HELPER, policy.FLAG), check())
+            (self.root / policy.RELEASE_SEED_WRAPPER).write_bytes(paths[policy.RELEASE_SEED_WRAPPER])
             values["build-contexts"] = "arbitrary=."
             with self.assertRaisesRegex(ValueError, "unreviewed Docker credential/context inputs"):
                 check()
