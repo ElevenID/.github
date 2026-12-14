@@ -90,6 +90,7 @@ RELEASE_SEED_WRAPPER_SHA256 = "b1232836e594ea2c807f7b880a2d1c8a916117cb8ada14aae
 RELEASE_SEED_LIFETIME_WRAPPER_SHA256 = "9765ee318d88c14f2e5fe6e0aa66ea9e8058d2a4b26766db968111f379129423"
 RELEASE_SEED_READER = "scripts/ci/public_rust_cache.py"
 RELEASE_SEED_READER_SHA256 = "b9eadb9187abd394f8e77facffd5fd3865b35307b791422a3344c47a0fc008bc"
+RELEASE_SEED_ALIGNED_READER_SHA256 = "38e268e3838c2b7820ef494fb89a5a4ea08156bbd208df8db198e9b297fc4af3"
 RELEASE_SEED_CONTEXT = "${{ steps.release_seed_context.outputs.restored == 'true' && format('marty-release-compiler-seed={0}/marty-release-seed', runner.temp) || '' }}"
 RELEASE_SEED_RESTORE = {
     'name': 'Restore the signed public release compiler seed',
@@ -339,7 +340,8 @@ def docker_fetch(
             if actual == RELEASE_SEED_RECIPE_SHA256:
                 reviewed_file(root, RELEASE_SEED_WRAPPER, RELEASE_SEED_WRAPPER_SHA256,
                               approved_alternates=(RELEASE_SEED_LIFETIME_WRAPPER_SHA256,))
-                reviewed_file(root, RELEASE_SEED_READER, RELEASE_SEED_READER_SHA256)
+                reviewed_file(root, RELEASE_SEED_READER, RELEASE_SEED_READER_SHA256,
+                              approved_alternates=(RELEASE_SEED_ALIGNED_READER_SHA256,))
                 reviewed_file(root, SELFHOST_PR_SCRIPT, NARROW_COLD_PR_SCRIPT_SHA256)
             elif actual == NARROW_COLD_PR_RECIPE_SHA256:
                 reviewed_file(root, SELFHOST_PR_SCRIPT, NARROW_COLD_PR_SCRIPT_SHA256)
