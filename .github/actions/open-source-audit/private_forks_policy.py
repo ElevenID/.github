@@ -85,6 +85,7 @@ COLD_PR_OUTPUT = "type=local,dest=${{ runner.temp }}/shared-cold-service-runtime
 DOCKER_FILE_ALTERNATES = {
     "services/Dockerfile.migrations": (
         "02e72816e89bbc36e4a6951e279680550c27fc8af5de3e6a926df9e36f0d2338",
+        "b0d76e749499d3d0eb679fca2c72776c3e5324ee90ed8ca5b71fb9dd58e45a80",  # Reviewed standalone delegated-use migration crate.
         "369c96dba90841deca1cbba6f73c36b1cf24ccc5e3578269959f99669c5e83d4",  # Reviewed signed Ubuntu 26.04 build base.
         "e93f7ce8c855dd932696507e0007b82418e768ca05ed39b1bafd025d349313d2",  # Reviewed Ubuntu 26.04 runtime.
         "d829a866e1b0fccaa9f5ec70b84ba79d22791bc1f5406584fc6ae9ded09327db",  # Reviewed application source label argument.
