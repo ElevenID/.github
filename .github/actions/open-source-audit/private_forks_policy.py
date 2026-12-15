@@ -87,6 +87,8 @@ COLD_PR_OUTPUT = "type=local,dest=${{ runner.temp }}/shared-cold-service-runtime
 RELEASE_SEED_RECIPE_SHA256 = "aad58b01ff27f34f4580157f71b821efcb7ec761bf3be4f4a6b5961c83442d43"
 RELEASE_SMOKE_RECIPE_SHA256 = "91c8257490dde1414519da51866331753361d7b0c9b7c82adf9dc958a3c1a4aa"
 RELEASE_SMOKE_SCRIPT_SHA256 = "8da60041772f32de982df24b056d7a9835116a0a35fcc6938c535f654d5d089c"
+RELEASE_FANOUT_RECIPE_SHA256 = "e80c4845a87de5eb1a9e828daf3c0fb3d18980b8405adb782ea66b836d3d4714"
+RELEASE_FANOUT_SCRIPT_SHA256 = "9596fc5defe042607abb3ab83ae73dd2f752579b54f7ab09870ae60d68d03cb4"
 RELEASE_SEED_WRAPPER = "scripts/ci/run-public-rust-build.sh"
 RELEASE_SEED_WRAPPER_SHA256 = "b1232836e594ea2c807f7b880a2d1c8a916117cb8ada14aaec1229788dd3596a"
 RELEASE_SEED_LIFETIME_WRAPPER_SHA256 = "9765ee318d88c14f2e5fe6e0aa66ea9e8058d2a4b26766db968111f379129423"
@@ -127,6 +129,7 @@ DOCKER_FILE_ALTERNATES = {
     'services/Dockerfile': (
         RELEASE_SEED_RECIPE_SHA256,
         RELEASE_SMOKE_RECIPE_SHA256,
+        RELEASE_FANOUT_RECIPE_SHA256,
         NARROW_COLD_PR_RECIPE_SHA256,
         SHARED_UBUNTU_COLD_RECIPE_SHA256,
         SELFHOST_PR_RECIPE_SHA256,
@@ -349,15 +352,19 @@ def docker_fetch(
         actual = reviewed_file(root, path, digest, approved_alternates=alternates)
         if path == RELEASE_SEED_WRAPPER and actual in {RELEASE_SEED_WRAPPER_SHA256, RELEASE_SEED_LIFETIME_WRAPPER_SHA256}:
             reviewed_file(root, "services/Dockerfile", RELEASE_SEED_RECIPE_SHA256,
-                          approved_alternates=(RELEASE_SMOKE_RECIPE_SHA256,))
+                          approved_alternates=(RELEASE_SMOKE_RECIPE_SHA256, RELEASE_FANOUT_RECIPE_SHA256))
         if path == "services/Dockerfile":
-            if actual in {RELEASE_SEED_RECIPE_SHA256, RELEASE_SMOKE_RECIPE_SHA256}:
+            seed_scripts = {
+                RELEASE_SEED_RECIPE_SHA256: NARROW_COLD_PR_SCRIPT_SHA256,
+                RELEASE_SMOKE_RECIPE_SHA256: RELEASE_SMOKE_SCRIPT_SHA256,
+                RELEASE_FANOUT_RECIPE_SHA256: RELEASE_FANOUT_SCRIPT_SHA256,
+            }
+            if actual in seed_scripts:
                 reviewed_file(root, RELEASE_SEED_WRAPPER, RELEASE_SEED_WRAPPER_SHA256,
                               approved_alternates=(RELEASE_SEED_LIFETIME_WRAPPER_SHA256,))
                 reviewed_file(root, RELEASE_SEED_READER, RELEASE_SEED_READER_SHA256,
                               approved_alternates=(RELEASE_SEED_ALIGNED_READER_SHA256,))
-                reviewed_file(root, SELFHOST_PR_SCRIPT, RELEASE_SMOKE_SCRIPT_SHA256
-                              if actual == RELEASE_SMOKE_RECIPE_SHA256 else NARROW_COLD_PR_SCRIPT_SHA256)
+                reviewed_file(root, SELFHOST_PR_SCRIPT, seed_scripts[actual])
             elif actual == NARROW_COLD_PR_RECIPE_SHA256:
                 reviewed_file(root, SELFHOST_PR_SCRIPT, NARROW_COLD_PR_SCRIPT_SHA256)
             elif actual in {PARALLEL_COLD_RECIPE_SHA256, SHARED_UBUNTU_COLD_RECIPE_SHA256}:
@@ -412,7 +419,8 @@ def docker_fetch(
         reviewed_file(root, file, SELFHOST_PR_RECIPE_SHA256,
                       approved_alternates=(COLD_PR_RECIPE_SHA256, PARALLEL_COLD_RECIPE_SHA256,
                                            SHARED_UBUNTU_COLD_RECIPE_SHA256, NARROW_COLD_PR_RECIPE_SHA256,
-                                           RELEASE_SEED_RECIPE_SHA256, RELEASE_SMOKE_RECIPE_SHA256))
+                                           RELEASE_SEED_RECIPE_SHA256, RELEASE_SMOKE_RECIPE_SHA256,
+                                             RELEASE_FANOUT_RECIPE_SHA256))
     elif target == COLD_PR_TARGET:
         require(
             file == "services/Dockerfile"
@@ -429,7 +437,8 @@ def docker_fetch(
         )
         reviewed_file(root, file, COLD_PR_RECIPE_SHA256, approved_alternates=(PARALLEL_COLD_RECIPE_SHA256,
                                            SHARED_UBUNTU_COLD_RECIPE_SHA256, NARROW_COLD_PR_RECIPE_SHA256,
-                                           RELEASE_SEED_RECIPE_SHA256, RELEASE_SMOKE_RECIPE_SHA256))
+                                           RELEASE_SEED_RECIPE_SHA256, RELEASE_SMOKE_RECIPE_SHA256,
+                                             RELEASE_FANOUT_RECIPE_SHA256))
     else:
         runtime_targets = set(re.findall(r"^FROM runtime AS ([a-z_]+)$", (root / file).read_text(), re.M))
         require(target == "" or target in runtime_targets, "reader build may not export an intermediate source stage")
@@ -439,7 +448,7 @@ def docker_fetch(
         require(target == COLD_PR_TARGET and values["build-contexts"] == RELEASE_SEED_CONTEXT,
                 "unreviewed Docker credential/context inputs")
         reviewed_file(root, "services/Dockerfile", RELEASE_SEED_RECIPE_SHA256,
-                          approved_alternates=(RELEASE_SMOKE_RECIPE_SHA256,))
+                          approved_alternates=(RELEASE_SMOKE_RECIPE_SHA256, RELEASE_FANOUT_RECIPE_SHA256))
         steps = job.get("steps", [])
         restore = [item for item in steps if item.get("id") == RELEASE_SEED_RESTORE["id"]]
         require(len(restore) == 1 and restore[0] in (RELEASE_SEED_RESTORE, RELEASE_SEED_FIRST_PARTY_RESTORE)

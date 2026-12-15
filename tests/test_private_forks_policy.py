@@ -1051,6 +1051,10 @@ class PrivateForkPolicyTests(unittest.TestCase):
         smoke_script = paths[policy.SELFHOST_PR_SCRIPT] + b"# same feature-owning roots\n"
         smoke_recipe_digest = hashlib.sha256(smoke_recipe).hexdigest()
         smoke_script_digest = hashlib.sha256(smoke_script).hexdigest()
+        fanout_recipe = paths["services/Dockerfile"] + b"# approved parallel binary stages\n"
+        fanout_script = paths[policy.SELFHOST_PR_SCRIPT] + b"# keep canonical selectors\n"
+        fanout_recipe_digest = hashlib.sha256(fanout_recipe).hexdigest()
+        fanout_script_digest = hashlib.sha256(fanout_script).hexdigest()
         original = {}
         for name, data in paths.items():
             path = self.root / name
@@ -1076,13 +1080,15 @@ class PrivateForkPolicyTests(unittest.TestCase):
         with mock.patch.multiple(policy, RELEASE_SEED_RECIPE_SHA256=digests["services/Dockerfile"],
                                  RELEASE_SMOKE_RECIPE_SHA256=smoke_recipe_digest,
                                  RELEASE_SMOKE_SCRIPT_SHA256=smoke_script_digest,
+                                 RELEASE_FANOUT_RECIPE_SHA256=fanout_recipe_digest,
+                                 RELEASE_FANOUT_SCRIPT_SHA256=fanout_script_digest,
                                  RELEASE_SEED_WRAPPER_SHA256=digests[policy.RELEASE_SEED_WRAPPER],
                                  RELEASE_SEED_LIFETIME_WRAPPER_SHA256=retained_digest,
                                  RELEASE_SEED_READER_SHA256=digests[policy.RELEASE_SEED_READER],
                                  RELEASE_SEED_ALIGNED_READER_SHA256=aligned_reader_digest,
                                  NARROW_COLD_PR_SCRIPT_SHA256=digests[policy.SELFHOST_PR_SCRIPT]), mock.patch.dict(
             policy.DOCKER_FILE_ALTERNATES,
-            {"services/Dockerfile": (digests["services/Dockerfile"], smoke_recipe_digest),
+            {"services/Dockerfile": (digests["services/Dockerfile"], smoke_recipe_digest, fanout_recipe_digest),
              policy.RELEASE_SEED_WRAPPER: (digests[policy.RELEASE_SEED_WRAPPER], retained_digest)}
         ):
             self.assertEqual((policy.HELPER, policy.FLAG), check())
@@ -1093,6 +1099,14 @@ class PrivateForkPolicyTests(unittest.TestCase):
                 check()
             command.write_bytes(smoke_script)
             self.assertEqual((policy.HELPER, policy.FLAG), check())
+            dockerfile.write_bytes(fanout_recipe)
+            with self.assertRaisesRegex(ValueError, "reviewed file changed: scripts/build-rust-service-binaries.sh"):
+                check()
+            command.write_bytes(fanout_script)
+            self.assertEqual((policy.HELPER, policy.FLAG), check())
+            dockerfile.write_bytes(smoke_recipe)
+            with self.assertRaisesRegex(ValueError, "reviewed file changed: scripts/build-rust-service-binaries.sh"):
+                check()
             dockerfile.write_bytes(paths["services/Dockerfile"])
             with self.assertRaisesRegex(ValueError, "reviewed file changed: scripts/build-rust-service-binaries.sh"):
                 check()
