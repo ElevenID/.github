@@ -47,11 +47,47 @@ jobs:
       - run: node --test actions/cleanup-ci-caches/cleanup.test.cjs
 
   local-evidence-tests:
-    name: Local evidence retention tests
-    runs-on: ${{ matrix.os }}
-    strategy:
-      matrix:
-        os: ["ubuntu-26.04", windows-latest]
+    name: Local evidence retention tests (ubuntu-26.04)
+    runs-on: ubuntu-26.04
+    outputs:
+      require-windows: ${{ steps.scope.outputs.require-windows }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Compare native retention inputs
+        id: scope
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || '' }}
+        run: |
+          set -euo pipefail
+          require_windows=true
+          if [[ "$GITHUB_EVENT_NAME" == pull_request || "$GITHUB_EVENT_NAME" == merge_group ]] &&
+             [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]; then
+            if git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null ||
+               git fetch --no-tags --depth=1 origin "$BASE_SHA"; then
+              # A changed path or an inconclusive comparison selects native tests.
+              if git diff --quiet "$BASE_SHA" "$GITHUB_SHA" -- \
+                   .github/workflows/organization-quality.yml \
+                   scripts/prune_local_evidence.py tests/test_prune_local_evidence.py; then
+                require_windows=false
+              fi
+            fi
+          fi
+          printf 'require-windows=%s\n' "$require_windows" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Test bounded evidence pruning
+        run: python -m unittest discover -s tests -p test_prune_local_evidence.py -v
+
+  local-evidence-windows-tests:
+    name: Local evidence retention tests (windows-latest)
+    needs: [local-evidence-tests]
+    if: ${{ !cancelled() && (needs.local-evidence-tests.result != 'success' || needs.local-evidence-tests.outputs.require-windows != 'false') }}
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
         with:

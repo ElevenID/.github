@@ -154,9 +154,11 @@ DOCKER_FILE_ALTERNATES = {
         '7321a858f3e09c472ccd22d91ccc82dbf189f382eb3cbe05fc3a4650b436e137',
     ),
     'services/Dockerfile.dockerignore': (
+        '5a5c3b6aaff1177dc2ff56c6a9954b3eff0b3e26885333a203c7e5a49bc353ef',  # Exact cfg(test) delegated command source exclusion.
         'affab88b0b8ad5c1ce4afe516c53d8288cc6cb52eba123744527632a4fad232a',
     ),
     'services/Dockerfile.migrations.dockerignore': (
+        '8baa1195249fcc08168e5dff48af9e4c8f7bf996555adf59e9599ee741b3d6cc',  # Exact cfg(test) delegated command source exclusion.
         '49c4641b787b3fa7a1b57af9f39e588625b424da5945c92f3f4523894c9ddc2f',
         '34b5595a059971b3f88aec033e2a421149ebfaf5219440914ec0212b526b19ee',
         'a4657728c1cf90026a14268e8bf447e17c3caed8eb6d1406dc1ef4a359291e88',
@@ -166,6 +168,7 @@ DOCKER_FILE_ALTERNATES = {
         '62ed72abfed63a091f115428e7dc1bd3cbcb621a9d13018b7f830cc476f42eba',
     ),
     'rust/services/Dockerfile.ci.dockerignore': (
+        '7a9e68bc7c06db5c61ec32f4c283960977ac0597cf3ef61cc9b06574d37959b6',  # Exact cfg(test) delegated command source exclusion.
         'd5e6ec358829182d6be892c41e87335e9b0dce5cde37b69d29f88adb1454d8cd',
     ),
 }
