@@ -31,6 +31,9 @@ ADDITIONAL_HELPER_SHA256 = {
 REPOSITORIES = {"ElevenID/marty-" + name for name in ("core", "ui", "verifier", "credentials")} | set(ADDITIONAL_HELPER_SHA256)
 APPLICATION_RENAME_ID = "1140864197"
 APPLICATION_RENAME_HELPER_SHA256 = "3ae3fae7003073672ec6887a2f8dc38e3915152f0b3c4aa1b04643c115d4ab1d"
+# Core #499: same reviewed credential/event boundary, plus a named host-only fetch.
+CORE_HOST_FETCH_HELPER_SHA256 = "14f9e770a0eb583139ced0dd7e63b5d1ed4bb7def411e128ba9fc1b65835d42a"
+CORE_HOST_FETCH_JOBS = {"kms-role-graphs", "affected-tests", "platform-tests"}
 EVENTS = {"pull_request", "merge_group", "push", "workflow_dispatch", "schedule", "repository_dispatch"}
 CONDITIONS = {
     FLAG, NATIVE,
@@ -318,7 +321,10 @@ def check_program(step: dict, repository: str) -> str:
     return path
 
 
-def host_fetch(step: dict, repository: str) -> tuple[str, str]:
+def host_fetch(
+    step: dict, repository: str, *, workflow_path: str | None,
+    job_name: str, job: dict, helper_digest: str,
+) -> tuple[str, str]:
     require(step.get("env") == {TOKEN: DIRECT}, "host reader must be the sole fetch-step environment value")
     require(step.get("shell") == "bash" and not step.get("uses"), "host reader is only allowed in the fetch command")
     require(step.get("if") in CONDITIONS, "fetch has an unreviewed activation condition")
@@ -329,6 +335,21 @@ def host_fetch(step: dict, repository: str) -> tuple[str, str]:
     require(path in HELPER_PATHS[repository], "fetch uses an unreviewed helper path")
     require(command[2] in {"fetch", "update-core"}, "reader may not be used by compilation, tests, or arbitrary commands")
     args = command[3:]
+    if "--target" in args:
+        # Only the exact source-reviewed host command in these three existing
+        # Linux jobs is admitted. Other targets, containers, additional args,
+        # helper bytes, repositories, or workflows still fail closed.
+        require(
+            repository == "ElevenID/marty-core"
+            and workflow_path == ".github/workflows/ci.yml"
+            and job_name in CORE_HOST_FETCH_JOBS
+            and job.get("runs-on") == "ubuntu-26.04"
+            and helper_digest == CORE_HOST_FETCH_HELPER_SHA256
+            and step.get("if") == FLAG
+            and str(step.get("run", "")).strip() == "python .github/scripts/private-forks.py fetch --target host-tuple",
+            "unreviewed target-scoped host fetch",
+        )
+        return path, step["if"]
     require(len(args) % 2 == 0, "invalid fetch arguments")
     packages = []
     for option, value in zip(args[::2], args[1::2]):
@@ -536,8 +557,10 @@ def workflow_secret_findings(
         helper_alternates = (
             (APPLICATION_RENAME_HELPER_SHA256,) if repository in {"ElevenID/marty-core", "ElevenID/marty-ui"} else ()
         )
-        reviewed_file(root, HELPER, ADDITIONAL_HELPER_SHA256.get(repository, HELPER_SHA256),
-                      approved_alternates=helper_alternates)
+        if repository == "ElevenID/marty-core":
+            helper_alternates += (CORE_HOST_FETCH_HELPER_SHA256,)
+        helper_digest = reviewed_file(root, HELPER, ADDITIONAL_HELPER_SHA256.get(repository, HELPER_SHA256),
+                                      approved_alternates=helper_alternates)
         consumed = set()
         for job_name, job in jobs.items():
             steps = job.get("steps", [])
@@ -566,7 +589,10 @@ def workflow_secret_findings(
                 else:
                     defaults = {**document.get("defaults", {}).get("run", {}), **job.get("defaults", {}).get("run", {})}
                     require(step.get("working-directory", defaults.get("working-directory", "${{ github.workspace }}")) == "${{ github.workspace }}", "fetch inherits an unreviewed working directory")
-                    path, activation = host_fetch(step, repository)
+                    path, activation = host_fetch(
+                        step, repository, workflow_path=workflow_path,
+                        job_name=job_name, job=job, helper_digest=helper_digest,
+                    )
                 checked = False
                 for previous in steps[:index]:
                     if "private-forks.py" not in str(previous.get("run", "")) or " check" not in str(previous.get("run", "")):
