@@ -632,6 +632,61 @@ class PrivateForkPolicyTests(unittest.TestCase):
                         self.assertIn("reviewed file changed: " + policy.HELPER,
                                       self.findings(document, repository))
 
+    def test_core_target_scoped_fetch_requires_exact_helper_and_reviewed_lane(self):
+        helper = self.root / policy.HELPER
+        original = helper.read_bytes()
+        candidate = original + b"reviewed host-only fetch fixture"
+        digest = hashlib.sha256(candidate).hexdigest()
+        document = copy.deepcopy(self.document)
+        job = document["jobs"].pop("preflight")
+        document["jobs"] = {"affected-tests": job}
+        job["runs-on"] = "ubuntu-26.04"
+        check, fetch = job["steps"]
+        fetch["run"] = "python .github/scripts/private-forks.py fetch --target host-tuple"
+
+        def findings(doc=document, repository="ElevenID/marty-core", workflow_path=".github/workflows/ci.yml"):
+            return policy.workflow_secret_findings(
+                self.root, policy.yaml.safe_dump(doc, sort_keys=False),
+                repository, workflow_path=workflow_path,
+            )
+
+        with mock.patch.object(policy, "CORE_HOST_FETCH_HELPER_SHA256", digest):
+            self.assertIn("unreviewed target-scoped host fetch", findings())
+            helper.write_bytes(candidate)
+            self.assertEqual([], findings())
+            for job_name in ("kms-role-graphs", "affected-tests", "platform-tests"):
+                variant = copy.deepcopy(document)
+                variant["jobs"] = {job_name: copy.deepcopy(job)}
+                self.assertEqual([], findings(variant))
+            for command in (
+                "python .github/scripts/private-forks.py fetch --target x86_64-unknown-linux-musl",
+                "python .github/scripts/private-forks.py fetch --target host-tuple --target host-tuple",
+                "python .github/scripts/private-forks.py fetch --target host-tuple --manifest-path Cargo.toml",
+                "python .github/scripts/private-forks.py update-core --target host-tuple",
+                "python .github/scripts/private-forks.py fetch --target host-tuple\ntrue",
+            ):
+                with self.subTest(command=command):
+                    variant = copy.deepcopy(document)
+                    variant["jobs"]["affected-tests"]["steps"][1]["run"] = command
+                    self.assertTrue(findings(variant))
+            self.assertTrue(findings(workflow_path=".github/workflows/codeql.yml"))
+            self.assertTrue(findings(repository="ElevenID/marty-ui"))
+            for runner in ("windows-latest", "self-hosted"):
+                variant = copy.deepcopy(document)
+                variant["jobs"]["affected-tests"]["runs-on"] = runner
+                self.assertTrue(findings(variant))
+            variant = copy.deepcopy(document)
+            variant["jobs"] = {"preflight": copy.deepcopy(job)}
+            self.assertTrue(findings(variant))
+            variant = copy.deepcopy(document)
+            variant["jobs"]["affected-tests"]["steps"] = [fetch]
+            self.assertIn("reader lacks a prior credential-free trust check that always covers its activation", findings(variant))
+            variant = copy.deepcopy(document)
+            variant["jobs"]["affected-tests"]["steps"][1]["env"]["OTHER_SECRET"] = "${{ secrets.OTHER_SECRET }}"
+            self.assertTrue(findings(variant))
+            helper.write_bytes(candidate + b"unreviewed change")
+            self.assertTrue(findings())
+
     def test_new_consumer_digest_cannot_change_the_original_consumer_boundary(self):
         helper = self.root / policy.HELPER
         original = helper.read_text()
