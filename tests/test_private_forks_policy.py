@@ -687,6 +687,77 @@ class PrivateForkPolicyTests(unittest.TestCase):
             helper.write_bytes(candidate + b"unreviewed change")
             self.assertTrue(findings())
 
+    def test_application_target_scoped_fetch_is_bound_to_exact_lanes_and_matrix(self):
+        helper = self.root / policy.HELPER
+        candidate = helper.read_bytes() + b"reviewed canonical target fetch fixture"
+        digest = hashlib.sha256(candidate).hexdigest()
+        jobs = {
+            "test-rust-feature-probe": ".github/feature-regression/rust-probe/Cargo.toml",
+            "test-openbao-didcomm-plugin": "rust/Cargo.toml",
+            "test-rust-services": "rust/Cargo.toml",
+            "test-rust-service-images": "rust/Cargo.toml",
+            "test-native-operator": "rust/Cargo.toml",
+        }
+
+        def findings(doc, repository="ElevenID/marty-ui", workflow_path=".github/workflows/ci.yml"):
+            return policy.workflow_secret_findings(
+                self.root, policy.yaml.safe_dump(doc, sort_keys=False),
+                repository, workflow_path=workflow_path,
+            )
+
+        with mock.patch.object(policy, "CORE_HOST_FETCH_HELPER_SHA256", digest):
+            for name, manifest in jobs.items():
+                with self.subTest(job=name):
+                    job = copy.deepcopy(self.job)
+                    job["runs-on"] = "ubuntu-26.04"
+                    job["steps"][0]["run"] = 'python3 ".github/scripts/private-forks.py" check'
+                    fetch = job["steps"][1]
+                    fetch["run"] = f'python3 ".github/scripts/private-forks.py" fetch --manifest-path "{manifest}" --target host-tuple'
+                    if name == "test-native-operator":
+                        fetch["run"] += " --target x86_64-unknown-linux-musl"
+                        job["runs-on"] = "${{ matrix.runner }}"
+                        job["strategy"] = {"matrix": {"include": [{
+                            "runner": "ubuntu-26.04", "arch": "amd64",
+                            "timeout_minutes": 30, "target": "x86_64-unknown-linux-musl",
+                            "elf_machine": "Advanced Micro Devices X86-64",
+                        }]}}
+                    document = {"on": {"pull_request": {}}, "jobs": {name: job}}
+                    original = helper.read_bytes()
+                    self.assertIn("unreviewed target-scoped host fetch", findings(document))
+                    helper.write_bytes(candidate)
+                    self.assertEqual([], findings(document))
+                    self.assertTrue(findings(document, repository="ElevenID/marty-credentials"))
+                    self.assertTrue(findings(document, workflow_path=".github/workflows/release.yml"))
+                    wrong = copy.deepcopy(document)
+                    wrong["jobs"] = {"rust-supply-chain": copy.deepcopy(job)}
+                    self.assertTrue(findings(wrong))
+                    for suffix in (" --target aarch64-unknown-linux-gnu", " --manifest-path Cargo.toml", "\ntrue"):
+                        wrong = copy.deepcopy(document)
+                        wrong["jobs"][name]["steps"][1]["run"] += suffix
+                        self.assertTrue(findings(wrong))
+                    wrong = copy.deepcopy(document)
+                    wrong["jobs"][name]["steps"][1]["run"] = fetch["run"].replace(manifest, "other/Cargo.toml")
+                    self.assertTrue(findings(wrong))
+                    wrong = copy.deepcopy(document)
+                    wrong["jobs"][name]["runs-on"] = "self-hosted"
+                    self.assertTrue(findings(wrong))
+                    wrong = copy.deepcopy(document)
+                    wrong["jobs"][name]["steps"] = [fetch]
+                    self.assertTrue(findings(wrong))
+                    wrong = copy.deepcopy(document)
+                    wrong["jobs"][name]["steps"][1]["env"]["OTHER_SECRET"] = "${{ secrets.OTHER_SECRET }}"
+                    self.assertTrue(findings(wrong))
+                    if name == "test-native-operator":
+                        wrong = copy.deepcopy(document)
+                        wrong["jobs"][name]["strategy"]["matrix"]["include"][0]["target"] = "aarch64-unknown-linux-musl"
+                        self.assertTrue(findings(wrong))
+                        wrong = copy.deepcopy(document)
+                        wrong["jobs"][name]["strategy"]["matrix"]["include"].append({"runner": "ubuntu-26.04", "target": "aarch64-unknown-linux-musl"})
+                        self.assertTrue(findings(wrong))
+                    helper.write_bytes(candidate + b"unreviewed change")
+                    self.assertTrue(findings(document))
+                    helper.write_bytes(original)
+
     def test_new_consumer_digest_cannot_change_the_original_consumer_boundary(self):
         helper = self.root / policy.HELPER
         original = helper.read_text()

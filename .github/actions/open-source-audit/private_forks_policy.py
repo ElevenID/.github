@@ -34,6 +34,21 @@ APPLICATION_RENAME_HELPER_SHA256 = "3ae3fae7003073672ec6887a2f8dc38e3915152f0b3c
 # Core #499: same reviewed credential/event boundary, plus a named host-only fetch.
 CORE_HOST_FETCH_HELPER_SHA256 = "14f9e770a0eb583139ced0dd7e63b5d1ed4bb7def411e128ba9fc1b65835d42a"
 CORE_HOST_FETCH_JOBS = {"kms-role-graphs", "affected-tests", "platform-tests"}
+APPLICATION_HOST_FETCH_MANIFESTS = {
+    "test-rust-feature-probe": ".github/feature-regression/rust-probe/Cargo.toml",
+    "test-openbao-didcomm-plugin": "rust/Cargo.toml",
+    "test-rust-services": "rust/Cargo.toml",
+    "test-rust-service-images": "rust/Cargo.toml",
+}
+APPLICATION_NATIVE_FETCH_MATRIX = {
+    "include": [{
+        "runner": "ubuntu-26.04",
+        "arch": "amd64",
+        "timeout_minutes": "30",
+        "target": "x86_64-unknown-linux-musl",
+        "elf_machine": "Advanced Micro Devices X86-64",
+    }],
+}
 EVENTS = {"pull_request", "merge_group", "push", "workflow_dispatch", "schedule", "repository_dispatch"}
 CONDITIONS = {
     FLAG, NATIVE,
@@ -336,17 +351,35 @@ def host_fetch(
     require(command[2] in {"fetch", "update-core"}, "reader may not be used by compilation, tests, or arbitrary commands")
     args = command[3:]
     if "--target" in args:
-        # Only the exact source-reviewed host command in these three existing
-        # Linux jobs is admitted. Other targets, containers, additional args,
-        # helper bytes, repositories, or workflows still fail closed.
+        # Restrict target arguments to exact credential-bearing commands in
+        # source-reviewed native CI jobs. No arbitrary target or manifest.
+        run = str(step.get("run", "")).strip()
+        approved = False
+        if repository == "ElevenID/marty-core":
+            approved = (
+                job_name in CORE_HOST_FETCH_JOBS
+                and job.get("runs-on") == "ubuntu-26.04"
+                and run == "python .github/scripts/private-forks.py fetch --target host-tuple"
+            )
+        elif repository == "ElevenID/marty-ui":
+            prefix = 'python3 ".github/scripts/private-forks.py" fetch --manifest-path '
+            if job_name in APPLICATION_HOST_FETCH_MANIFESTS:
+                manifest = APPLICATION_HOST_FETCH_MANIFESTS[job_name]
+                approved = (
+                    job.get("runs-on") == "ubuntu-26.04"
+                    and run == prefix + f'"{manifest}" --target host-tuple'
+                )
+            elif job_name == "test-native-operator":
+                approved = (
+                    job.get("runs-on") == "${{ matrix.runner }}"
+                    and job.get("strategy", {}).get("matrix") == APPLICATION_NATIVE_FETCH_MATRIX
+                    and run == prefix + '"rust/Cargo.toml" --target host-tuple --target x86_64-unknown-linux-musl'
+                )
         require(
-            repository == "ElevenID/marty-core"
+            approved
             and workflow_path == ".github/workflows/ci.yml"
-            and job_name in CORE_HOST_FETCH_JOBS
-            and job.get("runs-on") == "ubuntu-26.04"
             and helper_digest == CORE_HOST_FETCH_HELPER_SHA256
-            and step.get("if") == FLAG
-            and str(step.get("run", "")).strip() == "python .github/scripts/private-forks.py fetch --target host-tuple",
+            and step.get("if") == FLAG,
             "unreviewed target-scoped host fetch",
         )
         return path, step["if"]
@@ -557,7 +590,7 @@ def workflow_secret_findings(
         helper_alternates = (
             (APPLICATION_RENAME_HELPER_SHA256,) if repository in {"ElevenID/marty-core", "ElevenID/marty-ui"} else ()
         )
-        if repository == "ElevenID/marty-core":
+        if repository in {"ElevenID/marty-core", "ElevenID/marty-ui"}:
             helper_alternates += (CORE_HOST_FETCH_HELPER_SHA256,)
         helper_digest = reviewed_file(root, HELPER, ADDITIONAL_HELPER_SHA256.get(repository, HELPER_SHA256),
                                       approved_alternates=helper_alternates)
