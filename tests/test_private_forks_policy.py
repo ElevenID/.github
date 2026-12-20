@@ -687,6 +687,82 @@ class PrivateForkPolicyTests(unittest.TestCase):
             helper.write_bytes(candidate + b"unreviewed change")
             self.assertTrue(findings())
 
+    def test_verifier_scoped_native_fetch_is_bound_to_classifier_and_exact_targets(self):
+        document = copy.deepcopy(FIXTURES[5]["document"])
+        job = document["jobs"]["test-rust"]
+        job["runs-on"] = "ubuntu-26.04"
+        job["strategy"] = {"matrix": {"task": ["tests", "clippy", "portable"]}}
+        check, previous_fetch = job["steps"]
+        # The pre-existing credential-free trust check remains broader.
+        classifier = copy.deepcopy(policy.VERIFIER_SCOPE_STEP)
+        job["steps"] = [classifier, check]
+        for condition, command in policy.VERIFIER_FETCHES.items():
+            fetch = copy.deepcopy(previous_fetch)
+            fetch.update({"if": condition, "run": command})
+            job["steps"].append(fetch)
+        helper = self.root / policy.HELPER
+        original_helper = helper.read_bytes()
+        candidate = original_helper + b"canonical scoped helper fixture"
+        helper.write_bytes(candidate)
+        digest = hashlib.sha256(candidate).hexdigest()
+        scope = self.root / policy.VERIFIER_SCOPE_PATH
+        scope.parent.mkdir(parents=True, exist_ok=True)
+        scope.write_bytes(b"reviewed diff classifier")
+        scope_digest = hashlib.sha256(scope.read_bytes()).hexdigest()
+
+        def findings(doc=document, repository="ElevenID/marty-verifier", workflow_path=".github/workflows/ci.yml"):
+            return policy.workflow_secret_findings(
+                self.root, policy.yaml.safe_dump(doc, sort_keys=False),
+                repository, workflow_path=workflow_path,
+            )
+
+        with mock.patch.multiple(policy, CORE_HOST_FETCH_HELPER_SHA256=digest,
+                                 VERIFIER_SCOPE_SHA256=scope_digest):
+            self.assertEqual([], findings())
+            for repo, workflow in (("ElevenID/marty-ui", ".github/workflows/ci.yml"),
+                                   ("ElevenID/marty-verifier", ".github/workflows/release-stable.yml")):
+                self.assertTrue(findings(repository=repo, workflow_path=workflow))
+            wrong = copy.deepcopy(document)
+            wrong["jobs"]["security"] = wrong["jobs"].pop("test-rust")
+            self.assertTrue(findings(wrong))
+            for field, value in (
+                ("runs-on", "self-hosted"),
+                ("strategy", {"matrix": {"task": ["tests", "clippy", "portable", "other"]}}),
+            ):
+                wrong = copy.deepcopy(document)
+                wrong["jobs"]["test-rust"][field] = value
+                self.assertTrue(findings(wrong))
+            for index in (2, 3, 4):
+                for suffix in (" --target aarch64-unknown-linux-gnu", "\ntrue"):
+                    wrong = copy.deepcopy(document)
+                    wrong["jobs"]["test-rust"]["steps"][index]["run"] += suffix
+                    self.assertTrue(findings(wrong))
+                wrong = copy.deepcopy(document)
+                wrong["jobs"]["test-rust"]["steps"][index]["if"] += " || true"
+                self.assertTrue(findings(wrong))
+                wrong = copy.deepcopy(document)
+                wrong["jobs"]["test-rust"]["steps"][index]["env"]["OTHER_SECRET"] = "${{ secrets.OTHER_SECRET }}"
+                self.assertTrue(findings(wrong))
+            for wrong_classifier in (
+                {**classifier, "run": "python3 other.py"},
+                {**classifier, "if": "false"},
+                {**classifier, "env": {**classifier["env"], "BASE_SHA": "other"}},
+            ):
+                wrong = copy.deepcopy(document)
+                wrong["jobs"]["test-rust"]["steps"][0] = wrong_classifier
+                self.assertTrue(findings(wrong))
+            for removed in (0, 1):
+                wrong = copy.deepcopy(document)
+                del wrong["jobs"]["test-rust"]["steps"][removed]
+                self.assertTrue(findings(wrong))
+            scope.write_bytes(b"tampered scope classifier")
+            self.assertTrue(findings())
+            scope.write_bytes(b"reviewed diff classifier")
+            helper.write_bytes(original_helper)
+            self.assertTrue(findings())
+            helper.write_bytes(candidate + b"unreviewed")
+            self.assertTrue(findings())
+
     def test_application_target_scoped_fetch_is_bound_to_exact_lanes_and_matrix(self):
         helper = self.root / policy.HELPER
         candidate = helper.read_bytes() + b"reviewed canonical target fetch fixture"
