@@ -49,6 +49,16 @@ CORE_PUBLIC_PKI_SEED_STEP = {
     "working-directory": "${{ github.workspace }}",
     "run": "python -I " + CORE_PUBLIC_PKI_SEED,
 }
+# Application: same exact public pins on its separately qualified 1.95.0 toolchain.
+APPLICATION_PUBLIC_PKI_SEED = "scripts/ci/ci_seed_public_pki.py"
+APPLICATION_PUBLIC_PKI_SEED_SHA256 = "c263afcb221e8f4bf21c3d214297984898e86774c83290dcafbf5cb7ec9dd32f"
+APPLICATION_PUBLIC_PKI_SEED_LOCKS = {
+    "test-rust-feature-probe": ".github/feature-regression/rust-probe/Cargo.lock",
+    "test-openbao-didcomm-plugin": "rust/Cargo.lock",
+    "test-rust-services": "rust/Cargo.lock",
+    "test-rust-service-images": "rust/Cargo.lock",
+}
+APPLICATION_PUBLIC_PKI_SEED_NAME = "Seed exact Application public PKI Git objects"
 CORE_HOST_FETCH_JOBS = {"kms-role-graphs", "affected-tests", "platform-tests"}
 # Core browser lanes build only the native build tools and the browser target.
 CORE_WASM_FETCH_JOBS = {"wasm-tests", "oid4vci-wasm-security", "crypto-wasm-security"}
@@ -685,6 +695,43 @@ def validate_public_pki_seed(
         reviewed_file(root, CORE_PUBLIC_PKI_SEED, CORE_PUBLIC_PKI_SEED_SHA256)
 
 
+def validate_application_public_pki_seed(
+    root: Path, repository: str, repository_id: str | None,
+    workflow_path: str | None, job_name: str, job: dict,
+) -> None:
+    steps = job.get("steps", [])
+    for index, step in enumerate(steps):
+        if (APPLICATION_PUBLIC_PKI_SEED not in str(step.get("run", ""))
+                and step.get("name") != APPLICATION_PUBLIC_PKI_SEED_NAME):
+            continue
+        lock = APPLICATION_PUBLIC_PKI_SEED_LOCKS.get(job_name)
+        require(
+            repository in {"ElevenID/marty-ui", "ElevenID/application"}
+            and repository_id == APPLICATION_RENAME_ID
+            and workflow_path == ".github/workflows/ci.yml"
+            and job.get("runs-on") == "ubuntu-26.04"
+            and lock is not None
+            and step == {
+                "name": APPLICATION_PUBLIC_PKI_SEED_NAME,
+                "if": FLAG, "shell": "bash",
+                "working-directory": "${{ github.workspace }}",
+                "run": "python3 -I " + APPLICATION_PUBLIC_PKI_SEED + " --lock " + lock,
+            },
+            "unreviewed Application public PKI seed step",
+        )
+        manifest = lock.removesuffix("Cargo.lock") + "Cargo.toml"
+        require(
+            index >= 1 and index + 1 < len(steps)
+            and steps[index - 1].get("uses") == "dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8"
+            and steps[index - 1].get("with", {}).get("toolchain") == "1.95.0"
+            and steps[index + 1].get("if") == FLAG
+            and steps[index + 1].get("env") == {TOKEN: DIRECT}
+            and str(steps[index + 1].get("run", "")) == f'python3 "{HELPER}" fetch --manifest-path "{manifest}" --target host-tuple',
+            "Application public PKI seed must immediately follow pinned Cargo and precede the exact locked reader",
+        )
+        reviewed_file(root, APPLICATION_PUBLIC_PKI_SEED, APPLICATION_PUBLIC_PKI_SEED_SHA256)
+
+
 def workflow_secret_findings(
     root: Path, content: str, repository: str, *, workflow_path: str | None = None,
     repository_id: str | None = None,
@@ -731,6 +778,7 @@ def workflow_secret_findings(
         jobs = document.get("jobs", {})
         for job_name, job in jobs.items():
             validate_public_pki_seed(root, repository, workflow_path, job_name, job)
+            validate_application_public_pki_seed(root, repository, repository_id, workflow_path, job_name, job)
         for job in jobs.values():
             require(job.get("secrets") != "inherit", "implicit reusable secret inheritance is not a reviewed source reader")
         for scope in (document, *jobs.values()):
