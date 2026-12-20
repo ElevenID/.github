@@ -1594,5 +1594,53 @@ class PrivateForkPolicyTests(unittest.TestCase):
             self.assertIn(message, result)
 
 
+class PublicPkiSeedPolicyTests(unittest.TestCase):
+    def test_only_exact_credential_free_core_step_and_digest(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            seed = root / policy.CORE_PUBLIC_PKI_SEED
+            seed.parent.mkdir(parents=True)
+            seed.write_bytes(b"reviewed public seed")
+            digest = hashlib.sha256(seed.read_bytes()).hexdigest()
+            original = {
+                "runs-on": "ubuntu-26.04",
+                "steps": [
+                    {"uses": "dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4",
+                     "with": {"toolchain": "1.97.1"}},
+                    copy.deepcopy(policy.CORE_PUBLIC_PKI_SEED_STEP),
+                    {"if": policy.FLAG, "env": {policy.TOKEN: policy.DIRECT},
+                     "run": "python " + policy.HELPER + " fetch --target host-tuple"},
+                ],
+            }
+
+            def validate(job, repository="ElevenID/marty-core", name="affected-tests"):
+                policy.validate_public_pki_seed(root, repository, ".github/workflows/ci.yml", name, job)
+
+            with mock.patch.object(policy, "CORE_PUBLIC_PKI_SEED_SHA256", digest):
+                validate(original)
+                for name in ("rust-lint-compat", "platform-tests"):
+                    validate(original, name=name)
+                for repository, name in (("ElevenID/marty-ui", "affected-tests"), ("ElevenID/marty-core", "other")):
+                    with self.assertRaisesRegex(ValueError, "unreviewed public PKI seed step"):
+                        validate(original, repository, name)
+                for field, value in (("env", {"GH_TOKEN": "x"}), ("run", "python " + policy.CORE_PUBLIC_PKI_SEED),
+                                     ("continue-on-error", True)):
+                    changed = copy.deepcopy(original)
+                    changed["steps"][1][field] = value
+                    with self.assertRaisesRegex(ValueError, "unreviewed public PKI seed step"):
+                        validate(changed)
+                changed = copy.deepcopy(original)
+                changed["steps"][0]["with"]["toolchain"] = "nightly"
+                with self.assertRaisesRegex(ValueError, "pinned Cargo"):
+                    validate(changed)
+                changed = copy.deepcopy(original)
+                changed["steps"].insert(2, {"run": "echo later"})
+                with self.assertRaisesRegex(ValueError, "reviewed reader"):
+                    validate(changed)
+                seed.write_bytes(b"changed")
+                with self.assertRaisesRegex(ValueError, "reviewed file changed"):
+                    validate(original)
+
+
 if __name__ == "__main__":
     unittest.main()

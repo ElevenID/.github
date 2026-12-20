@@ -33,6 +33,18 @@ APPLICATION_RENAME_ID = "1140864197"
 APPLICATION_RENAME_HELPER_SHA256 = "3ae3fae7003073672ec6887a2f8dc38e3915152f0b3c4aa1b04643c115d4ab1d"
 # Core #499: same reviewed credential/event boundary, plus a named host-only fetch.
 CORE_HOST_FETCH_HELPER_SHA256 = "14f9e770a0eb583139ced0dd7e63b5d1ed4bb7def411e128ba9fc1b65835d42a"
+# Core #506: exact reviewed public-only, job-local Git acquisition before the
+# normal locked reader. No credentials, cache transfer, or mutable revision.
+CORE_PUBLIC_PKI_SEED = "scripts/ci_seed_public_pki.py"
+CORE_PUBLIC_PKI_SEED_SHA256 = "c1c600573afc5c7dbb2adb04b94286ca8a0a8dcae133ac6bd0f57ee390729c24"
+CORE_PUBLIC_PKI_SEED_JOBS = {"affected-tests", "rust-lint-compat", "platform-tests"}
+CORE_PUBLIC_PKI_SEED_STEP = {
+    "name": "Seed exact public PKI Git objects",
+    "if": FLAG,
+    "shell": "bash",
+    "working-directory": "${{ github.workspace }}",
+    "run": "python -I " + CORE_PUBLIC_PKI_SEED,
+}
 CORE_HOST_FETCH_JOBS = {"kms-role-graphs", "affected-tests", "platform-tests"}
 # Core browser lanes build only the native build tools and the browser target.
 CORE_WASM_FETCH_JOBS = {"wasm-tests", "oid4vci-wasm-security", "crypto-wasm-security"}
@@ -641,6 +653,34 @@ def docker_fetch(
     return HELPER, FLAG
 
 
+def validate_public_pki_seed(
+    root: Path, repository: str, workflow_path: str | None, job_name: str, job: dict,
+) -> None:
+    steps = job.get("steps", [])
+    for index, step in enumerate(steps):
+        if (CORE_PUBLIC_PKI_SEED not in str(step.get("run", ""))
+                and step.get("name") != CORE_PUBLIC_PKI_SEED_STEP["name"]):
+            continue
+        require(
+            repository == "ElevenID/marty-core"
+            and workflow_path == ".github/workflows/ci.yml"
+            and job_name in CORE_PUBLIC_PKI_SEED_JOBS
+            and job.get("runs-on") == "ubuntu-26.04"
+            and step == CORE_PUBLIC_PKI_SEED_STEP,
+            "unreviewed public PKI seed step",
+        )
+        require(
+            index >= 1 and index + 1 < len(steps)
+            and steps[index - 1].get("uses") == "dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4"
+            and steps[index - 1].get("with", {}).get("toolchain") == "1.97.1"
+            and steps[index + 1].get("if") == FLAG
+            and steps[index + 1].get("env") == {TOKEN: DIRECT}
+            and str(steps[index + 1].get("run", "")).startswith("python " + HELPER + " fetch "),
+            "public PKI seed must immediately follow pinned Cargo and precede the reviewed reader",
+        )
+        reviewed_file(root, CORE_PUBLIC_PKI_SEED, CORE_PUBLIC_PKI_SEED_SHA256)
+
+
 def workflow_secret_findings(
     root: Path, content: str, repository: str, *, workflow_path: str | None = None,
     repository_id: str | None = None,
@@ -685,6 +725,8 @@ def workflow_secret_findings(
         fork_workflow = "pull_request" in events
         readers = [(path, value) for path, value in references if TOKEN in value]
         jobs = document.get("jobs", {})
+        for job_name, job in jobs.items():
+            validate_public_pki_seed(root, repository, workflow_path, job_name, job)
         for job in jobs.values():
             require(job.get("secrets") != "inherit", "implicit reusable secret inheritance is not a reviewed source reader")
         for scope in (document, *jobs.values()):
