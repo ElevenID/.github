@@ -49,6 +49,29 @@ APPLICATION_NATIVE_FETCH_MATRIX = {
         "elf_machine": "Advanced Micro Devices X86-64",
     }],
 }
+# Verifier's classifier skips only proven docs/frontend candidates; the protected
+# frontend and dependency/native plans remain full. Each full matrix row uses
+# the exact acquisition graph it needs; the independent security audit is unchanged.
+VERIFIER_SCOPE_PATH = "scripts/ci_scope.py"
+VERIFIER_SCOPE_SHA256 = "808e652a03811a58ee0bef9b75b20938fc55a535eb3af428f0a820b26cf5cba8"
+VERIFIER_SCOPE_STEP = {
+    "name": "Classify the exact candidate diff",
+    "id": "scope",
+    "working-directory": "${{ github.workspace }}",
+    "env": {
+        "BASE_SHA": "${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}",
+        "HEAD_SHA": "${{ github.sha }}",
+        "EVENT_NAME": "${{ github.event_name }}",
+    },
+    "run": "python3 scripts/ci_scope.py",
+}
+VERIFIER_FETCH_PREFIX = FLAG + " && steps.scope.outputs.mode == 'full' && matrix.task == "
+VERIFIER_FETCH_COMMAND = 'python "$GITHUB_WORKSPACE/.github/scripts/private-forks.py" fetch --manifest-path "$GITHUB_WORKSPACE/Cargo.toml"'
+VERIFIER_FETCHES = {
+    VERIFIER_FETCH_PREFIX + "'tests'": VERIFIER_FETCH_COMMAND,
+    VERIFIER_FETCH_PREFIX + "'clippy'": VERIFIER_FETCH_COMMAND + " --target host-tuple",
+    VERIFIER_FETCH_PREFIX + "'portable'": VERIFIER_FETCH_COMMAND + " --target host-tuple --target wasm32-unknown-unknown",
+}
 EVENTS = {"pull_request", "merge_group", "push", "workflow_dispatch", "schedule", "repository_dispatch"}
 CONDITIONS = {
     FLAG, NATIVE,
@@ -341,11 +364,12 @@ def check_program(step: dict, repository: str) -> str:
 
 def host_fetch(
     step: dict, repository: str, *, workflow_path: str | None,
-    job_name: str, job: dict, helper_digest: str,
+    job_name: str, job: dict, helper_digest: str, root: Path, step_index: int,
 ) -> tuple[str, str]:
     require(step.get("env") == {TOKEN: DIRECT}, "host reader must be the sole fetch-step environment value")
     require(step.get("shell") == "bash" and not step.get("uses"), "host reader is only allowed in the fetch command")
-    require(step.get("if") in CONDITIONS, "fetch has an unreviewed activation condition")
+    activation = step.get("if")
+    require(activation in CONDITIONS or activation in VERIFIER_FETCHES, "fetch has an unreviewed activation condition")
     require(step.get("working-directory", "${{ github.workspace }}") == "${{ github.workspace }}", "fetch must run from the workspace")
     command = shlex.split(str(step.get("run", "")))
     require(len(command) >= 3 and command[0] in {"python", "python3"}, "reader is not used by the reviewed fetch helper")
@@ -353,6 +377,22 @@ def host_fetch(
     require(path in HELPER_PATHS[repository], "fetch uses an unreviewed helper path")
     require(command[2] in {"fetch", "update-core"}, "reader may not be used by compilation, tests, or arbitrary commands")
     args = command[3:]
+    if activation in VERIFIER_FETCHES:
+        require(
+            repository == "ElevenID/marty-verifier"
+            and workflow_path == ".github/workflows/ci.yml"
+            and job_name == "test-rust"
+            and job.get("runs-on") == "ubuntu-26.04"
+            and job.get("strategy", {}).get("matrix") == {"task": ["tests", "clippy", "portable"]}
+            and helper_digest == CORE_HOST_FETCH_HELPER_SHA256
+            and str(step.get("run", "")).strip() == VERIFIER_FETCHES[activation],
+            "unreviewed Verifier scoped native fetch",
+        )
+        reviewed_file(root, VERIFIER_SCOPE_PATH, VERIFIER_SCOPE_SHA256)
+        earlier = job.get("steps", [])[:step_index]
+        scope_steps = [item for item in earlier if item.get("id") == "scope"]
+        require(scope_steps == [VERIFIER_SCOPE_STEP], "Verifier scoped fetch requires the exact preceding classifier")
+        return path, activation
     if "--target" in args:
         # Restrict target arguments to exact credential-bearing commands in
         # source-reviewed native CI jobs. No arbitrary target or manifest.
@@ -594,7 +634,7 @@ def workflow_secret_findings(
         helper_alternates = (
             (APPLICATION_RENAME_HELPER_SHA256,) if repository in {"ElevenID/marty-core", "ElevenID/marty-ui"} else ()
         )
-        if repository in {"ElevenID/marty-core", "ElevenID/marty-ui"}:
+        if repository in {"ElevenID/marty-core", "ElevenID/marty-ui", "ElevenID/marty-verifier"}:
             helper_alternates += (CORE_HOST_FETCH_HELPER_SHA256,)
         helper_digest = reviewed_file(root, HELPER, ADDITIONAL_HELPER_SHA256.get(repository, HELPER_SHA256),
                                       approved_alternates=helper_alternates)
@@ -628,7 +668,7 @@ def workflow_secret_findings(
                     require(step.get("working-directory", defaults.get("working-directory", "${{ github.workspace }}")) == "${{ github.workspace }}", "fetch inherits an unreviewed working directory")
                     path, activation = host_fetch(
                         step, repository, workflow_path=workflow_path,
-                        job_name=job_name, job=job, helper_digest=helper_digest,
+                        job_name=job_name, job=job, helper_digest=helper_digest, root=root, step_index=index,
                     )
                 checked = False
                 for previous in steps[:index]:
