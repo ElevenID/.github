@@ -37,7 +37,11 @@ CORE_HOST_FETCH_HELPER_SHA256 = "14f9e770a0eb583139ced0dd7e63b5d1ed4bb7def411e12
 # normal locked reader. No credentials, cache transfer, or mutable revision.
 CORE_PUBLIC_PKI_SEED = "scripts/ci_seed_public_pki.py"
 CORE_PUBLIC_PKI_SEED_SHA256 = "c1c600573afc5c7dbb2adb04b94286ca8a0a8dcae133ac6bd0f57ee390729c24"
-CORE_PUBLIC_PKI_SEED_JOBS = {"affected-tests", "rust-lint-compat", "platform-tests"}
+CORE_PUBLIC_PKI_SEED_JOBS = {
+    "affected-tests", "rust-lint-compat", "platform-tests",
+    "preflight", "kms-role-graphs", "feature-matrix", "feature-combinations",
+    "wasm-tests", "oid4vci-wasm-security", "crypto-wasm-security",
+}
 CORE_PUBLIC_PKI_SEED_STEP = {
     "name": "Seed exact public PKI Git objects",
     "if": FLAG,
