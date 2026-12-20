@@ -1646,5 +1646,46 @@ class PublicPkiSeedPolicyTests(unittest.TestCase):
                     validate(original)
 
 
+class ApplicationPublicPkiSeedPolicyTests(unittest.TestCase):
+    def test_only_exact_application_identity_lock_and_reader(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            script = root / policy.APPLICATION_PUBLIC_PKI_SEED
+            script.parent.mkdir(parents=True)
+            script.write_bytes(b"reviewed application seed")
+            digest = hashlib.sha256(script.read_bytes()).hexdigest()
+            with mock.patch.object(policy, "APPLICATION_PUBLIC_PKI_SEED_SHA256", digest):
+                for name, lock in policy.APPLICATION_PUBLIC_PKI_SEED_LOCKS.items():
+                    manifest = lock.removesuffix("Cargo.lock") + "Cargo.toml"
+                    job = {
+                        "runs-on": "ubuntu-26.04",
+                        "steps": [
+                            {"uses": "dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8",
+                             "with": {"toolchain": "1.95.0"}},
+                            {"name": policy.APPLICATION_PUBLIC_PKI_SEED_NAME, "if": policy.FLAG,
+                             "shell": "bash", "working-directory": "${{ github.workspace }}",
+                             "run": "python3 -I " + policy.APPLICATION_PUBLIC_PKI_SEED + " --lock " + lock},
+                            {"if": policy.FLAG, "env": {policy.TOKEN: policy.DIRECT},
+                             "run": f'python3 "{policy.HELPER}" fetch --manifest-path "{manifest}" --target host-tuple'},
+                        ],
+                    }
+                    for repository in ("ElevenID/marty-ui", "ElevenID/application"):
+                        policy.validate_application_public_pki_seed(
+                            root, repository, policy.APPLICATION_RENAME_ID, ".github/workflows/ci.yml", name, job)
+                    with self.assertRaisesRegex(ValueError, "unreviewed Application public PKI seed"):
+                        policy.validate_application_public_pki_seed(
+                            root, "ElevenID/application", "wrong", ".github/workflows/ci.yml", name, job)
+                    changed = copy.deepcopy(job)
+                    changed["steps"][1]["env"] = {"GH_TOKEN": "unexpected"}
+                    with self.assertRaisesRegex(ValueError, "unreviewed Application public PKI seed"):
+                        policy.validate_application_public_pki_seed(
+                            root, "ElevenID/marty-ui", policy.APPLICATION_RENAME_ID, ".github/workflows/ci.yml", name, changed)
+                    changed = copy.deepcopy(job)
+                    changed["steps"][2]["run"] += " --offline"
+                    with self.assertRaisesRegex(ValueError, "exact locked reader"):
+                        policy.validate_application_public_pki_seed(
+                            root, "ElevenID/marty-ui", policy.APPLICATION_RENAME_ID, ".github/workflows/ci.yml", name, changed)
+
+
 if __name__ == "__main__":
     unittest.main()
