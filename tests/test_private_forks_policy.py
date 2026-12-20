@@ -832,6 +832,90 @@ class PrivateForkPolicyTests(unittest.TestCase):
             helper.write_bytes(candidate + b"unreviewed")
             self.assertTrue(findings())
 
+    def test_credentials_scoped_fetches_require_exact_classifier_helper_and_lanes(self):
+        template = FIXTURES[8]["document"]["jobs"]["preflight"]
+        helper = self.root / policy.HELPER
+        original_helper = helper.read_bytes()
+        canonical = original_helper + b"reviewed target helper fixture"
+        helper.write_bytes(canonical)
+        scope = self.root / policy.CREDENTIALS_SCOPE_PATH
+        scope.parent.mkdir(parents=True, exist_ok=True)
+        original_scope = b"reviewed Credentials scope classifier"
+        scope.write_bytes(original_scope)
+
+        def findings(document, repository="ElevenID/marty-credentials",
+                     workflow_path=".github/workflows/ci.yml"):
+            return policy.workflow_secret_findings(
+                self.root, policy.yaml.safe_dump(document, sort_keys=False),
+                repository, workflow_path=workflow_path,
+            )
+
+        with mock.patch.multiple(
+            policy,
+            CORE_HOST_FETCH_HELPER_SHA256=hashlib.sha256(canonical).hexdigest(),
+            CREDENTIALS_SCOPE_SHA256=hashlib.sha256(original_scope).hexdigest(),
+        ):
+            for name, (condition, commands) in policy.CREDENTIALS_SCOPED_FETCHES.items():
+                for command in sorted(commands):
+                    with self.subTest(job=name, command=command):
+                        job = copy.deepcopy(template)
+                        job["runs-on"] = "ubuntu-26.04"
+                        if name == "test-rust":
+                            job["runs-on"] = "${{ matrix.os }}"
+                            job["strategy"] = {"matrix": {
+                                "os": ["ubuntu-26.04"], "task": ["tests", "clippy"],
+                            }}
+                        check, fetch = job["steps"]
+                        fetch.update({"if": condition, "run": command})
+                        job["steps"] = [copy.deepcopy(policy.CREDENTIALS_SCOPE_STEP), check, fetch]
+                        doc = {"on": {"pull_request": {}}, "jobs": {name: job}}
+                        self.assertEqual([], findings(doc))
+                        self.assertTrue(findings(doc, repository="ElevenID/marty-verifier"))
+                        self.assertTrue(findings(doc, workflow_path=".github/workflows/release.yml"))
+
+                        wrong = copy.deepcopy(doc)
+                        wrong["jobs"] = {"security": wrong["jobs"].pop(name)}
+                        self.assertTrue(findings(wrong))
+                        for suffix in (" --target aarch64-unknown-linux-gnu", "\ntrue"):
+                            wrong = copy.deepcopy(doc)
+                            wrong["jobs"][name]["steps"][2]["run"] += suffix
+                            self.assertTrue(findings(wrong))
+                        wrong = copy.deepcopy(doc)
+                        wrong["jobs"][name]["steps"][2]["if"] += " || true"
+                        self.assertTrue(findings(wrong))
+                        wrong = copy.deepcopy(doc)
+                        wrong["jobs"][name]["steps"][2]["env"]["OTHER_SECRET"] = "${{ secrets.OTHER_SECRET }}"
+                        self.assertTrue(findings(wrong))
+                        wrong = copy.deepcopy(doc)
+                        wrong["jobs"][name]["steps"][2]["run"] = command.replace(
+                            "Cargo.toml", "other/Cargo.toml"
+                        )
+                        self.assertTrue(findings(wrong))
+                        wrong = copy.deepcopy(doc)
+                        wrong["jobs"][name]["runs-on"] = "self-hosted"
+                        self.assertTrue(findings(wrong))
+                        wrong = copy.deepcopy(doc)
+                        wrong["jobs"][name]["strategy"] = {"matrix": {"task": ["other"]}}
+                        self.assertTrue(findings(wrong))
+                        for index in (0, 1):
+                            wrong = copy.deepcopy(doc)
+                            del wrong["jobs"][name]["steps"][index]
+                            self.assertTrue(findings(wrong))
+                        for field, value in (
+                            ("if", "false"),
+                            ("run", "python3 scripts/other.py"),
+                            ("env", {"BASE_SHA": "wrong"}),
+                        ):
+                            wrong = copy.deepcopy(doc)
+                            wrong["jobs"][name]["steps"][0][field] = value
+                            self.assertTrue(findings(wrong))
+                        helper.write_bytes(original_helper)
+                        self.assertTrue(findings(doc))
+                        helper.write_bytes(canonical)
+                        scope.write_bytes(b"changed classifier")
+                        self.assertTrue(findings(doc))
+                        scope.write_bytes(original_scope)
+
     def test_application_target_scoped_fetch_is_bound_to_exact_lanes_and_matrix(self):
         helper = self.root / policy.HELPER
         candidate = helper.read_bytes() + b"reviewed canonical target fetch fixture"
