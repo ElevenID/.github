@@ -1412,6 +1412,19 @@ class PrivateForkPolicyTests(unittest.TestCase):
         fanout_script_digest = hashlib.sha256(fanout_script).hexdigest()
         seeded_fanout_recipe = fanout_recipe + b"# read-only seed, independent tmpfs for two fanout stages\n"
         seeded_fanout_digest = hashlib.sha256(seeded_fanout_recipe).hexdigest()
+        container_pki_recipe = fanout_recipe + b"# credential-free exact public objects\n"
+        container_pki_digest = hashlib.sha256(container_pki_recipe).hexdigest()
+        pki_helpers = {
+            policy.APPLICATION_PUBLIC_PKI_SEED: b"# reviewed public acquisition\n",
+            policy.APPLICATION_CONTAINER_PKI_SEED: b"# reviewed container wrapper\n",
+            "services/Dockerfile.dockerignore": (self.root / "services/Dockerfile.dockerignore").read_bytes() + b"# admit exact public files\n",
+        }
+        pki_digests = {key: hashlib.sha256(data).hexdigest() for key, data in pki_helpers.items()}
+        context_original = (self.root / "services/Dockerfile.dockerignore").read_bytes()
+        for name, data in pki_helpers.items():
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
         original = {}
         for name, data in paths.items():
             path = self.root / name
@@ -1439,6 +1452,10 @@ class PrivateForkPolicyTests(unittest.TestCase):
                                  RELEASE_SMOKE_SCRIPT_SHA256=smoke_script_digest,
                                  RELEASE_FANOUT_RECIPE_SHA256=fanout_recipe_digest,
                                  RELEASE_FANOUT_SEEDED_RECIPE_SHA256=seeded_fanout_digest,
+                                 RELEASE_FANOUT_PKI_RECIPE_SHA256=container_pki_digest,
+                                 RELEASE_FANOUT_PKI_CONTEXT_SHA256=pki_digests["services/Dockerfile.dockerignore"],
+                                 APPLICATION_PUBLIC_PKI_SEED_SHA256=pki_digests[policy.APPLICATION_PUBLIC_PKI_SEED],
+                                 APPLICATION_CONTAINER_PKI_SEED_SHA256=pki_digests[policy.APPLICATION_CONTAINER_PKI_SEED],
                                  RELEASE_FANOUT_SCRIPT_SHA256=fanout_script_digest,
                                  RELEASE_SEED_WRAPPER_SHA256=digests[policy.RELEASE_SEED_WRAPPER],
                                  RELEASE_SEED_LIFETIME_WRAPPER_SHA256=retained_digest,
@@ -1446,7 +1463,8 @@ class PrivateForkPolicyTests(unittest.TestCase):
                                  RELEASE_SEED_ALIGNED_READER_SHA256=aligned_reader_digest,
                                  NARROW_COLD_PR_SCRIPT_SHA256=digests[policy.SELFHOST_PR_SCRIPT]), mock.patch.dict(
             policy.DOCKER_FILE_ALTERNATES,
-            {"services/Dockerfile": (digests["services/Dockerfile"], smoke_recipe_digest, fanout_recipe_digest, seeded_fanout_digest),
+            {"services/Dockerfile": (digests["services/Dockerfile"], smoke_recipe_digest, fanout_recipe_digest, seeded_fanout_digest, container_pki_digest),
+             "services/Dockerfile.dockerignore": (pki_digests["services/Dockerfile.dockerignore"],),
              policy.RELEASE_SEED_WRAPPER: (digests[policy.RELEASE_SEED_WRAPPER], retained_digest)}
         ):
             self.assertEqual((policy.HELPER, policy.FLAG), check())
@@ -1464,6 +1482,21 @@ class PrivateForkPolicyTests(unittest.TestCase):
             self.assertEqual((policy.HELPER, policy.FLAG), check())
             dockerfile.write_bytes(seeded_fanout_recipe)
             self.assertEqual((policy.HELPER, policy.FLAG), check())
+            dockerfile.write_bytes(container_pki_recipe)
+            self.assertEqual((policy.HELPER, policy.FLAG), check())
+            for name, data in pki_helpers.items():
+                with self.subTest(container_pki_input=name):
+                    path = self.root / name
+                    path.write_bytes(data + b"# unreviewed change\n")
+                    with self.assertRaisesRegex(ValueError, "reviewed file changed: " + name):
+                        check()
+                    path.write_bytes(data)
+            # The previous context remains valid for old recipes only.
+            (self.root / "services/Dockerfile.dockerignore").write_bytes(context_original)
+            with self.assertRaisesRegex(ValueError, "reviewed file changed: services/Dockerfile.dockerignore"):
+                check()
+            (self.root / "services/Dockerfile.dockerignore").write_bytes(pki_helpers["services/Dockerfile.dockerignore"])
+            dockerfile.write_bytes(seeded_fanout_recipe)
             command.write_bytes(smoke_script)
             with self.assertRaisesRegex(ValueError, "reviewed file changed: scripts/build-rust-service-binaries.sh"):
                 check()
