@@ -74,6 +74,36 @@ VERIFIER_FETCHES = {
     VERIFIER_FETCH_PREFIX + "'clippy'": VERIFIER_FETCH_COMMAND + " --target host-tuple",
     VERIFIER_FETCH_PREFIX + "'portable'": VERIFIER_FETCH_COMMAND + " --target host-tuple --target wasm32-unknown-unknown",
 }
+# Credentials already qualifies a first-parent diff before selecting native/Python
+# (full only) and WASM (not docs) builds. Keep the credential-free check broader.
+CREDENTIALS_SCOPE_PATH = "scripts/ci_scope.py"
+CREDENTIALS_SCOPE_SHA256 = "6054434d9c9eea224b03527f6db7bccce64c8891acbc94e9284cde1b5141ba22"
+CREDENTIALS_SCOPE_STEP = {
+    "name": "Classify the exact candidate diff",
+    "id": "scope",
+    "shell": "bash",
+    "working-directory": "marty-credentials",
+    "env": {
+        "BASE_SHA": "${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}",
+        "HEAD_SHA": "${{ github.sha }}",
+    },
+    "run": "python3 scripts/ci_scope.py",
+}
+CREDENTIALS_FULL_FETCH = FLAG + " && steps.scope.outputs.mode == 'full'"
+CREDENTIALS_WASM_FETCH = FLAG + " && steps.scope.outputs.mode != 'docs'"
+CREDENTIALS_FETCH_COMMAND = 'python "$GITHUB_WORKSPACE/marty-credentials/.github/scripts/private-forks.py" fetch --manifest-path '
+CREDENTIALS_SCOPED_FETCHES = {
+    "test-rust": (CREDENTIALS_FULL_FETCH, {
+        CREDENTIALS_FETCH_COMMAND + '"$GITHUB_WORKSPACE/marty-credentials/Cargo.toml" --target host-tuple',
+    }),
+    "test-local-python-binding": (CREDENTIALS_FULL_FETCH, {
+        CREDENTIALS_FETCH_COMMAND + '"$GITHUB_WORKSPACE/marty-credentials/Cargo.toml"',
+        CREDENTIALS_FETCH_COMMAND + '"$GITHUB_WORKSPACE/marty-core/Cargo.toml"',
+    }),
+    "test-wasm": (CREDENTIALS_WASM_FETCH, {
+        CREDENTIALS_FETCH_COMMAND + '"$GITHUB_WORKSPACE/marty-credentials/Cargo.toml"',
+    }),
+}
 EVENTS = {"pull_request", "merge_group", "push", "workflow_dispatch", "schedule", "repository_dispatch"}
 CONDITIONS = {
     FLAG, NATIVE,
@@ -371,7 +401,7 @@ def host_fetch(
     require(step.get("env") == {TOKEN: DIRECT}, "host reader must be the sole fetch-step environment value")
     require(step.get("shell") == "bash" and not step.get("uses"), "host reader is only allowed in the fetch command")
     activation = step.get("if")
-    require(activation in CONDITIONS or activation in VERIFIER_FETCHES, "fetch has an unreviewed activation condition")
+    require(activation in CONDITIONS or activation in VERIFIER_FETCHES or activation in {CREDENTIALS_FULL_FETCH, CREDENTIALS_WASM_FETCH}, "fetch has an unreviewed activation condition")
     require(step.get("working-directory", "${{ github.workspace }}") == "${{ github.workspace }}", "fetch must run from the workspace")
     command = shlex.split(str(step.get("run", "")))
     require(len(command) >= 3 and command[0] in {"python", "python3"}, "reader is not used by the reviewed fetch helper")
@@ -394,6 +424,30 @@ def host_fetch(
         earlier = job.get("steps", [])[:step_index]
         scope_steps = [item for item in earlier if item.get("id") == "scope"]
         require(scope_steps == [VERIFIER_SCOPE_STEP], "Verifier scoped fetch requires the exact preceding classifier")
+        return path, activation
+    if activation in {CREDENTIALS_FULL_FETCH, CREDENTIALS_WASM_FETCH}:
+        expected = CREDENTIALS_SCOPED_FETCHES.get(job_name)
+        require(
+            repository == "ElevenID/marty-credentials"
+            and workflow_path == ".github/workflows/ci.yml"
+            and helper_digest == CORE_HOST_FETCH_HELPER_SHA256
+            and expected is not None and activation == expected[0]
+            and str(step.get("run", "")).strip() in expected[1],
+            "unreviewed Credentials scoped fetch",
+        )
+        require(
+            (job_name == "test-rust"
+             and job.get("runs-on") == "${{ matrix.os }}"
+             and job.get("strategy", {}).get("matrix") == {"os": ["ubuntu-26.04"], "task": ["tests", "clippy"]})
+            or (job_name != "test-rust" and job.get("runs-on") == "ubuntu-26.04"
+                and job.get("strategy", {}).get("matrix") is None),
+            "unreviewed Credentials scoped runner or matrix",
+        )
+        reviewed_file(root, CREDENTIALS_SCOPE_PATH, CREDENTIALS_SCOPE_SHA256)
+        earlier = job.get("steps", [])[:step_index]
+        scope_steps = [item for item in earlier if item.get("id") == "scope"]
+        require(scope_steps == [CREDENTIALS_SCOPE_STEP],
+                "Credentials scoped fetch requires the exact preceding classifier")
         return path, activation
     if "--target" in args:
         # Restrict target arguments to exact credential-bearing commands in
@@ -653,7 +707,7 @@ def workflow_secret_findings(
         helper_alternates = (
             (APPLICATION_RENAME_HELPER_SHA256,) if repository in {"ElevenID/marty-core", "ElevenID/marty-ui"} else ()
         )
-        if repository in {"ElevenID/marty-core", "ElevenID/marty-ui", "ElevenID/marty-verifier"}:
+        if repository in {"ElevenID/marty-core", "ElevenID/marty-ui", "ElevenID/marty-verifier", "ElevenID/marty-credentials"}:
             helper_alternates += (CORE_HOST_FETCH_HELPER_SHA256,)
         helper_digest = reviewed_file(root, HELPER, ADDITIONAL_HELPER_SHA256.get(repository, HELPER_SHA256),
                                       approved_alternates=helper_alternates)
