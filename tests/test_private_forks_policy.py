@@ -1618,7 +1618,11 @@ class PublicPkiSeedPolicyTests(unittest.TestCase):
 
             with mock.patch.object(policy, "CORE_PUBLIC_PKI_SEED_SHA256", digest):
                 validate(original)
-                for name in ("rust-lint-compat", "platform-tests"):
+                for name in (
+                    "rust-lint-compat", "platform-tests", "preflight", "kms-role-graphs",
+                    "feature-matrix", "feature-combinations", "wasm-tests",
+                    "oid4vci-wasm-security", "crypto-wasm-security",
+                ):
                     validate(original, name=name)
                 for repository, name in (("ElevenID/marty-ui", "affected-tests"), ("ElevenID/marty-core", "other")):
                     with self.assertRaisesRegex(ValueError, "unreviewed public PKI seed step"):
