@@ -687,6 +687,75 @@ class PrivateForkPolicyTests(unittest.TestCase):
             helper.write_bytes(candidate + b"unreviewed change")
             self.assertTrue(findings())
 
+    def test_core_additional_target_fetches_require_exact_lanes_and_manifests(self):
+        helper = self.root / policy.HELPER
+        candidate = helper.read_bytes() + b"reviewed canonical target fetch fixture"
+        digest = hashlib.sha256(candidate).hexdigest()
+        original_doc = copy.deepcopy(self.document)
+        template = original_doc["jobs"]["preflight"]
+        prefix = "python .github/scripts/private-forks.py fetch"
+        cases = {
+            "feature-matrix": (" --target host-tuple", {"shard": ["crates", "protocols", "verification"]}),
+            "feature-combinations": (" --target host-tuple", None),
+            "rust-lint-compat": (" --manifest-path Cargo.toml --manifest-path examples/offline-chain-headless/Cargo.toml --target host-tuple", {"check": ["workspace", "trust-lists"]}),
+            "wasm-tests": (" --target host-tuple --target wasm32-unknown-unknown", None),
+            "oid4vci-wasm-security": (" --target host-tuple --target wasm32-unknown-unknown", None),
+            "crypto-wasm-security": (" --target host-tuple --target wasm32-unknown-unknown", None),
+        }
+
+        def findings(doc, repo="ElevenID/marty-core", workflow=".github/workflows/ci.yml"):
+            return policy.workflow_secret_findings(
+                self.root, policy.yaml.safe_dump(doc, sort_keys=False),
+                repo, workflow_path=workflow,
+            )
+
+        with mock.patch.object(policy, "CORE_HOST_FETCH_HELPER_SHA256", digest):
+            helper.write_bytes(candidate)
+            for name, (suffix, matrix) in cases.items():
+                with self.subTest(job=name):
+                    job = copy.deepcopy(template)
+                    job["runs-on"] = "ubuntu-26.04"
+                    if matrix is not None:
+                        job["strategy"] = {"matrix": matrix}
+                    job["steps"][1]["run"] = prefix + suffix
+                    doc = {"on": {"pull_request": {}}, "jobs": {name: job}}
+                    self.assertEqual([], findings(doc))
+                    self.assertTrue(findings(doc, workflow=".github/workflows/release.yml"))
+                    self.assertTrue(findings(doc, repo="ElevenID/marty-verifier"))
+                    for command in (
+                        prefix + suffix + " --target aarch64-unknown-linux-gnu",
+                        prefix + suffix + "\ntrue",
+                        prefix + suffix.replace("host-tuple", "x86_64-unknown-linux-musl"),
+                    ):
+                        wrong = copy.deepcopy(doc)
+                        wrong["jobs"][name]["steps"][1]["run"] = command
+                        self.assertTrue(findings(wrong))
+                    if "wasm32" in suffix:
+                        wrong = copy.deepcopy(doc)
+                        wrong["jobs"][name]["steps"][1]["run"] = prefix + " --target wasm32-unknown-unknown"
+                        self.assertTrue(findings(wrong))
+                    if name == "rust-lint-compat":
+                        wrong = copy.deepcopy(doc)
+                        wrong["jobs"][name]["steps"][1]["run"] = prefix + " --target host-tuple"
+                        self.assertTrue(findings(wrong))
+                    wrong = copy.deepcopy(doc)
+                    wrong["jobs"][name]["strategy"] = {"matrix": {"extra": ["other"]}}
+                    self.assertTrue(findings(wrong))
+                    wrong = copy.deepcopy(doc)
+                    wrong["jobs"][name]["runs-on"] = "self-hosted"
+                    self.assertTrue(findings(wrong))
+                    wrong = copy.deepcopy(doc)
+                    del wrong["jobs"][name]["steps"][0]
+                    self.assertTrue(findings(wrong))
+                    wrong = copy.deepcopy(doc)
+                    wrong["jobs"][name]["steps"][1]["env"]["OTHER_SECRET"] = "${{ secrets.OTHER_SECRET }}"
+                    self.assertTrue(findings(wrong))
+                    wrong = copy.deepcopy(doc)
+                    wrong["jobs"] = {"security": wrong["jobs"].pop(name)}
+                    self.assertTrue(findings(wrong))
+            helper.write_bytes(candidate + b"unreviewed")
+            self.assertTrue(findings(doc))
+
     def test_verifier_scoped_native_fetch_is_bound_to_classifier_and_exact_targets(self):
         document = copy.deepcopy(FIXTURES[5]["document"])
         job = document["jobs"]["test-rust"]

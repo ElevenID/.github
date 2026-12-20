@@ -34,6 +34,8 @@ APPLICATION_RENAME_HELPER_SHA256 = "3ae3fae7003073672ec6887a2f8dc38e3915152f0b3c
 # Core #499: same reviewed credential/event boundary, plus a named host-only fetch.
 CORE_HOST_FETCH_HELPER_SHA256 = "14f9e770a0eb583139ced0dd7e63b5d1ed4bb7def411e128ba9fc1b65835d42a"
 CORE_HOST_FETCH_JOBS = {"kms-role-graphs", "affected-tests", "platform-tests"}
+# Core browser lanes build only the native build tools and the browser target.
+CORE_WASM_FETCH_JOBS = {"wasm-tests", "oid4vci-wasm-security", "crypto-wasm-security"}
 APPLICATION_HOST_FETCH_MANIFESTS = {
     "test-rust-feature-probe": ".github/feature-regression/rust-probe/Cargo.toml",
     "test-openbao-didcomm-plugin": "rust/Cargo.toml",
@@ -399,11 +401,28 @@ def host_fetch(
         run = str(step.get("run", "")).strip()
         approved = False
         if repository == "ElevenID/marty-core":
-            approved = (
-                job_name in CORE_HOST_FETCH_JOBS
-                and job.get("runs-on") == "ubuntu-26.04"
-                and run == "python .github/scripts/private-forks.py fetch --target host-tuple"
-            )
+            prefix = "python .github/scripts/private-forks.py fetch"
+            matrix = job.get("strategy", {}).get("matrix")
+            if job_name in CORE_HOST_FETCH_JOBS:
+                approved = run == prefix + " --target host-tuple"
+            elif job_name == "feature-matrix":
+                approved = (
+                    matrix == {"shard": ["crates", "protocols", "verification"]}
+                    and run == prefix + " --target host-tuple"
+                )
+            elif job_name == "feature-combinations":
+                approved = matrix is None and run == prefix + " --target host-tuple"
+            elif job_name == "rust-lint-compat":
+                approved = (
+                    matrix == {"check": ["workspace", "trust-lists"]}
+                    and run == prefix + " --manifest-path Cargo.toml --manifest-path examples/offline-chain-headless/Cargo.toml --target host-tuple"
+                )
+            elif job_name in CORE_WASM_FETCH_JOBS:
+                approved = (
+                    matrix is None
+                    and run == prefix + " --target host-tuple --target wasm32-unknown-unknown"
+                )
+            approved = approved and job.get("runs-on") == "ubuntu-26.04"
         elif repository == "ElevenID/marty-ui":
             prefix = 'python3 ".github/scripts/private-forks.py" fetch --manifest-path '
             if job_name in APPLICATION_HOST_FETCH_MANIFESTS:
