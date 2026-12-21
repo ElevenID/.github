@@ -687,6 +687,57 @@ class PrivateForkPolicyTests(unittest.TestCase):
             helper.write_bytes(candidate + b"unreviewed change")
             self.assertTrue(findings())
 
+    def test_core_affected_scoped_reader_requires_exact_offline_classifier_and_seed(self):
+        candidate = (self.root / policy.HELPER).read_bytes() + b"scoped fetch fixture"
+        (self.root / policy.HELPER).write_bytes(candidate)
+        scope = self.root / policy.CORE_AFFECTED_SCOPE_PATH
+        scope.parent.mkdir(parents=True, exist_ok=True)
+        scope.write_bytes(b"scope fixture")
+        seed = self.root / policy.CORE_PUBLIC_PKI_SEED
+        seed.write_bytes(b"seed fixture")
+        job = copy.deepcopy(self.job)
+        job["runs-on"] = "ubuntu-26.04"
+        job["strategy"] = {"matrix": {"check": ["workspace", "security-and-benchmarks"]}}
+        check, fetch = job["steps"]
+        fetch.update({"if": policy.CORE_AFFECTED_FETCH,
+                      "run": "python " + policy.HELPER + " fetch --target host-tuple"})
+        job["steps"] = [
+            check,
+            {"uses": "dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4",
+             "with": {"toolchain": "1.97.1"}},
+            copy.deepcopy(policy.CORE_AFFECTED_SCOPE_STEP),
+            copy.deepcopy(policy.CORE_AFFECTED_SEED_STEP),
+            fetch,
+        ]
+        document = {"on": {"pull_request": {}}, "jobs": {"affected-tests": job}}
+
+        def findings(doc=document, repository="ElevenID/marty-core", workflow_path=".github/workflows/ci.yml"):
+            return policy.workflow_secret_findings(
+                self.root, policy.yaml.safe_dump(doc, sort_keys=False),
+                repository, workflow_path=workflow_path,
+            )
+
+        with mock.patch.multiple(
+            policy, CORE_HOST_FETCH_HELPER_SHA256=hashlib.sha256(candidate).hexdigest(),
+            CORE_AFFECTED_SCOPE_SHA256=hashlib.sha256(scope.read_bytes()).hexdigest(),
+            CORE_PUBLIC_PKI_SEED_SHA256=hashlib.sha256(seed.read_bytes()).hexdigest(),
+        ):
+            self.assertEqual([], findings())
+            self.assertTrue(findings(repository="ElevenID/marty-ui"))
+            self.assertTrue(findings(workflow_path=".github/workflows/release.yml"))
+            for index, field, value in (
+                (2, "run", "echo skipped"),
+                (2, "if", "false"),
+                (3, "if", policy.FLAG),
+                (4, "if", policy.CORE_AFFECTED_FETCH + " || true"),
+                (4, "run", "python " + policy.HELPER + " fetch --target wasm32-unknown-unknown"),
+            ):
+                wrong = copy.deepcopy(document)
+                wrong["jobs"]["affected-tests"]["steps"][index][field] = value
+                self.assertTrue(findings(wrong))
+            scope.write_bytes(b"changed scope")
+            self.assertTrue(findings())
+
     def test_core_additional_target_fetches_require_exact_lanes_and_manifests(self):
         helper = self.root / policy.HELPER
         candidate = helper.read_bytes() + b"reviewed canonical target fetch fixture"
