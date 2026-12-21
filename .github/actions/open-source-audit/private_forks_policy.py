@@ -133,6 +133,9 @@ VERIFIER_FETCHES = {
     VERIFIER_FETCH_PREFIX + "'clippy'": VERIFIER_FETCH_COMMAND + " --target host-tuple",
     VERIFIER_FETCH_PREFIX + "'portable'": VERIFIER_FETCH_COMMAND + " --target host-tuple --target wasm32-unknown-unknown",
 }
+# Verifier uses the same exact, public-only shallow acquisition, qualified
+# for its repository identity and pinned Cargo version.
+VERIFIER_PUBLIC_PKI_SEED_SHA256 = "e3c125458b7d257b5d98c405a78390583b3e83233e4659f9cd302463237cc8fb"
 # Credentials already qualifies a first-parent diff before selecting native/Python
 # (full only) and WASM (not docs) builds. Keep the credential-free check broader.
 CREDENTIALS_SCOPE_PATH = "scripts/ci_scope.py"
@@ -749,6 +752,50 @@ def docker_fetch(
     return HELPER, FLAG
 
 
+def validate_verifier_public_pki_seed(
+    root: Path, workflow_path: str | None, job_name: str, job: dict, index: int,
+) -> None:
+    steps = job["steps"]
+    if job_name == "test-rust":
+        guard = VERIFIER_MATRIX_TRUST
+        readers = VERIFIER_FETCHES
+        matrix = {"task": ["tests", "clippy", "portable"]}
+        toolchain_guard = "steps.scope.outputs.mode == 'full'"
+    elif job_name == "security":
+        guard = VERIFIER_AUDIT_TRUST
+        readers = {guard: VERIFIER_FETCH_COMMAND}
+        matrix = None
+        toolchain_guard = guard.removeprefix(FLAG + " && ")
+        toolchain_guard = toolchain_guard.removeprefix("(").removesuffix(")")
+    else:
+        raise ValueError("unreviewed Verifier PKI seed job")
+    require(
+        workflow_path == ".github/workflows/ci.yml"
+        and job.get("runs-on") == "ubuntu-26.04"
+        and job.get("strategy", {}).get("matrix") == matrix
+        and steps[index] == dict(CORE_PUBLIC_PKI_SEED_STEP, **{"if": guard}),
+        "unreviewed Verifier PKI seed step",
+    )
+    earlier = steps[:index]
+    require(
+        [step for step in earlier if step.get("id") == "scope"] == [VERIFIER_SCOPE_STEP]
+        and [step for step in earlier if str(step.get("uses", "")).startswith("dtolnay/rust-toolchain@")] == [{
+            "uses": "dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4",
+            "if": toolchain_guard, "with": {"toolchain": "1.97.1"},
+        }],
+        "Verifier PKI seed requires its exact classifier and pinned Cargo",
+    )
+    next_readers = steps[index + 1:index + 1 + len(readers)]
+    require(
+        len(next_readers) == len(readers)
+        and [(step.get("if"), step.get("run")) for step in next_readers] == list(readers.items())
+        and all(step.get("env") == {TOKEN: DIRECT} for step in next_readers),
+        "Verifier PKI seed must immediately precede the exact reviewed readers",
+    )
+    reviewed_file(root, VERIFIER_SCOPE_PATH, VERIFIER_SCOPE_SHA256)
+    reviewed_file(root, CORE_PUBLIC_PKI_SEED, VERIFIER_PUBLIC_PKI_SEED_SHA256)
+
+
 def validate_public_pki_seed(
     root: Path, repository: str, workflow_path: str | None, job_name: str, job: dict,
 ) -> None:
@@ -756,6 +803,9 @@ def validate_public_pki_seed(
     for index, step in enumerate(steps):
         if (CORE_PUBLIC_PKI_SEED not in str(step.get("run", ""))
                 and step.get("name") != CORE_PUBLIC_PKI_SEED_STEP["name"]):
+            continue
+        if repository == "ElevenID/marty-verifier":
+            validate_verifier_public_pki_seed(root, workflow_path, job_name, job, index)
             continue
         scoped = job_name == "affected-tests" and step == CORE_AFFECTED_SEED_STEP
         require(
