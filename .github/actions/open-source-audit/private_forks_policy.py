@@ -90,7 +90,7 @@ APPLICATION_NATIVE_FETCH_MATRIX = {
 }
 # Verifier's classifier skips only proven docs/frontend candidates; the protected
 # frontend and dependency/native plans remain full. Each full matrix row uses
-# the exact acquisition graph it needs; the independent security audit is unchanged.
+# the exact acquisition graph it needs; protected audit stays full.
 VERIFIER_SCOPE_PATH = "scripts/ci_scope.py"
 VERIFIER_SCOPE_SHA256 = "808e652a03811a58ee0bef9b75b20938fc55a535eb3af428f0a820b26cf5cba8"
 VERIFIER_SCOPE_STEP = {
@@ -104,6 +104,11 @@ VERIFIER_SCOPE_STEP = {
     },
     "run": "python3 scripts/ci_scope.py",
 }
+VERIFIER_MATRIX_TRUST = FLAG + " && steps.scope.outputs.mode == 'full'"
+VERIFIER_AUDIT_TRUST = FLAG + (
+    " && (github.event_name != 'pull_request' || "
+    "(steps.scope.outputs.mode != 'docs' && steps.scope.outputs.mode != 'frontend'))"
+)
 VERIFIER_FETCH_PREFIX = FLAG + " && steps.scope.outputs.mode == 'full' && matrix.task == "
 VERIFIER_FETCH_COMMAND = 'python "$GITHUB_WORKSPACE/.github/scripts/private-forks.py" fetch --manifest-path "$GITHUB_WORKSPACE/Cargo.toml"'
 VERIFIER_FETCHES = {
@@ -424,7 +429,12 @@ def check_program(step: dict, repository: str) -> str:
     require(not step.get("env") and not secret_values(step), "trust check receives credentials or custom environment")
     require(step.get("shell") == "bash", "trust check must use fail-fast bash")
     require(step.get("working-directory") == "${{ github.workspace }}", "trust check must run from the workspace")
-    require(step.get("if") in CONDITIONS, "trust check has an unreviewed condition")
+    require(
+        step.get("if") in CONDITIONS
+        or (repository == "ElevenID/marty-verifier"
+            and step.get("if") in {VERIFIER_MATRIX_TRUST, VERIFIER_AUDIT_TRUST}),
+        "trust check has an unreviewed condition",
+    )
     lines = str(step.get("run", "")).strip().splitlines()
     if repository == "ElevenID/marty-core" and len(lines) == 2:
         require(lines.pop() == "printf '%s\\n' 'RUSTC_WRAPPER=' 'SCCACHE_GHA_ENABLED=false' >> \"$GITHUB_ENV\"", "unreviewed trust-check tail")
@@ -445,7 +455,7 @@ def host_fetch(
     require(step.get("env") == {TOKEN: DIRECT}, "host reader must be the sole fetch-step environment value")
     require(step.get("shell") == "bash" and not step.get("uses"), "host reader is only allowed in the fetch command")
     activation = step.get("if")
-    require(activation in CONDITIONS or activation in VERIFIER_FETCHES or activation in {CREDENTIALS_FULL_FETCH, CREDENTIALS_WASM_FETCH}, "fetch has an unreviewed activation condition")
+    require(activation in CONDITIONS or activation in VERIFIER_FETCHES or activation in {VERIFIER_AUDIT_TRUST, CREDENTIALS_FULL_FETCH, CREDENTIALS_WASM_FETCH}, "fetch has an unreviewed activation condition")
     require(step.get("working-directory", "${{ github.workspace }}") == "${{ github.workspace }}", "fetch must run from the workspace")
     command = shlex.split(str(step.get("run", "")))
     require(len(command) >= 3 and command[0] in {"python", "python3"}, "reader is not used by the reviewed fetch helper")
@@ -468,6 +478,22 @@ def host_fetch(
         earlier = job.get("steps", [])[:step_index]
         scope_steps = [item for item in earlier if item.get("id") == "scope"]
         require(scope_steps == [VERIFIER_SCOPE_STEP], "Verifier scoped fetch requires the exact preceding classifier")
+        return path, activation
+    if activation == VERIFIER_AUDIT_TRUST:
+        require(
+            repository == "ElevenID/marty-verifier"
+            and workflow_path == ".github/workflows/ci.yml"
+            and job_name == "security"
+            and job.get("runs-on") == "ubuntu-26.04"
+            and job.get("strategy", {}).get("matrix") is None
+            and helper_digest == CORE_HOST_FETCH_HELPER_SHA256
+            and str(step.get("run", "")).strip() == VERIFIER_FETCH_COMMAND,
+            "unreviewed Verifier scoped dependency audit",
+        )
+        reviewed_file(root, VERIFIER_SCOPE_PATH, VERIFIER_SCOPE_SHA256)
+        earlier = job.get("steps", [])[:step_index]
+        require([item for item in earlier if item.get("id") == "scope"] == [VERIFIER_SCOPE_STEP],
+                "Verifier scoped audit requires the exact preceding classifier")
         return path, activation
     if activation in {CREDENTIALS_FULL_FETCH, CREDENTIALS_WASM_FETCH}:
         expected = CREDENTIALS_SCOPED_FETCHES.get(job_name)

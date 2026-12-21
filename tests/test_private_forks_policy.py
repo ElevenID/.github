@@ -788,6 +788,34 @@ class PrivateForkPolicyTests(unittest.TestCase):
         with mock.patch.multiple(policy, CORE_HOST_FETCH_HELPER_SHA256=digest,
                                  VERIFIER_SCOPE_SHA256=scope_digest):
             self.assertEqual([], findings())
+            scoped = copy.deepcopy(document)
+            scoped["jobs"]["test-rust"]["steps"][1]["if"] = policy.VERIFIER_MATRIX_TRUST
+            self.assertEqual([], findings(scoped))
+
+            audit_job = copy.deepcopy(job)
+            audit_job.pop("strategy")
+            audit_check = copy.deepcopy(check)
+            audit_check["if"] = policy.VERIFIER_AUDIT_TRUST
+            audit_fetch = copy.deepcopy(previous_fetch)
+            audit_fetch.update({"if": policy.VERIFIER_AUDIT_TRUST, "run": policy.VERIFIER_FETCH_COMMAND})
+            audit_job["steps"] = [copy.deepcopy(classifier), audit_check, audit_fetch]
+            scoped["jobs"]["security"] = audit_job
+            self.assertEqual([], findings(scoped))
+            for mutation in ("scope", "check", "fetch", "runner", "job"):
+                wrong = copy.deepcopy(scoped)
+                audit = wrong["jobs"]["security"]
+                if mutation == "scope":
+                    audit["steps"][0]["run"] = "python3 other.py"
+                elif mutation == "check":
+                    audit["steps"][1]["if"] = policy.VERIFIER_MATRIX_TRUST
+                elif mutation == "fetch":
+                    audit["steps"][2]["if"] += " || true"
+                elif mutation == "runner":
+                    audit["runs-on"] = "self-hosted"
+                else:
+                    wrong["jobs"]["other"] = wrong["jobs"].pop("security")
+                self.assertTrue(findings(wrong))
+            self.assertTrue(findings(scoped, workflow_path=".github/workflows/release-stable.yml"))
             for repo, workflow in (("ElevenID/marty-ui", ".github/workflows/ci.yml"),
                                    ("ElevenID/marty-verifier", ".github/workflows/release-stable.yml")):
                 self.assertTrue(findings(repository=repo, workflow_path=workflow))
