@@ -1315,6 +1315,38 @@ class PrivateForkPolicyTests(unittest.TestCase):
         (self.root / "services/Dockerfile").write_text("RUN --mount=type=secret,id=private_forks_read_token cargo test\n")
         self.reject("reviewed file changed")
 
+    def test_oid4vcgo_worker_recipe_requires_exact_context_and_installer(self):
+        self.docker_fixture()
+        recipe = "rust/services/Dockerfile.ci"
+        context = "rust/services/Dockerfile.ci.dockerignore"
+        installer = "scripts/install-oid4vcgo-go-toolchain.sh"
+        inputs = {
+            recipe: b"# reviewed independent Go worker stage\n",
+            context: b"# reviewed worker-only context leaves\n",
+            installer: b"#!/bin/sh\n# checksum-pinned public compiler\n",
+        }
+        digests = {path: hashlib.sha256(data).hexdigest() for path, data in inputs.items()}
+        for name, data in inputs.items():
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        alternates = dict(policy.DOCKER_FILE_ALTERNATES)
+        for path in (recipe, context):
+            alternates[path] = (*alternates.get(path, ()), digests[path])
+        with mock.patch.multiple(
+            policy,
+            DOCKER_FILE_ALTERNATES=alternates,
+            OID4VCGO_WORKER_CI_RECIPE_SHA256=digests[recipe],
+            OID4VCGO_WORKER_CI_CONTEXT_SHA256=digests[context],
+            OID4VCGO_WORKER_INSTALLER_SHA256=digests[installer],
+        ):
+            self.assertEqual([], self.findings())
+            for name in (installer, context, recipe):
+                path = self.root / name
+                path.write_bytes(inputs[name] + b"# changed\n")
+                self.reject("reviewed file changed: " + name)
+                path.write_bytes(inputs[name])
+
     def test_docker_cache_or_build_record_exports_are_rejected(self):
         self.docker_fixture()
         for key in ("cache-from", "cache-to"):
