@@ -1720,5 +1720,75 @@ class ApplicationPublicPkiSeedPolicyTests(unittest.TestCase):
                             root, "ElevenID/marty-ui", policy.APPLICATION_RENAME_ID, ".github/workflows/ci.yml", name, changed)
 
 
+    def test_extended_application_jobs_only_admit_exact_reader_and_runner(self):
+        cases = {
+            "test-native-operator": (
+                policy.FLAG, '"rust/Cargo.toml" --target host-tuple --target x86_64-unknown-linux-musl'),
+            "rust-lint-policy": (
+                policy.FLAG, '"rust/Cargo.toml" --manifest-path ".github/feature-regression/rust-probe/Cargo.toml"'),
+            "test-release-contracts": (
+                policy.FLAG + " && needs.changes.outputs.rollback_test_only != 'true' && needs.changes.outputs.didcomm_release_test_only != 'true'",
+                '"rust/Cargo.toml"'),
+            "rust-supply-chain": (policy.FLAG, '"rust/Cargo.toml"'),
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            script = root / policy.APPLICATION_PUBLIC_PKI_SEED
+            script.parent.mkdir(parents=True)
+            script.write_bytes(b"reviewed application seed")
+            digest = hashlib.sha256(script.read_bytes()).hexdigest()
+            with mock.patch.object(policy, "APPLICATION_PUBLIC_PKI_SEED_SHA256", digest):
+                for name, (guard, reader) in cases.items():
+                    job = {
+                        "runs-on": "ubuntu-26.04",
+                        "steps": [
+                            {"uses": "dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8",
+                             "with": {"toolchain": "1.95.0"}},
+                            {"name": policy.APPLICATION_PUBLIC_PKI_SEED_NAME, "if": guard,
+                             "shell": "bash", "working-directory": "${{ github.workspace }}",
+                             "run": "python3 -I " + policy.APPLICATION_PUBLIC_PKI_SEED + " --lock rust/Cargo.lock"},
+                            {"if": guard, "env": {policy.TOKEN: policy.DIRECT},
+                             "run": f'python3 "{policy.HELPER}" fetch --manifest-path {reader}'},
+                        ],
+                    }
+                    if name == "test-native-operator":
+                        job["runs-on"] = "${{ matrix.runner }}"
+                        job["strategy"] = {"matrix": copy.deepcopy(policy.APPLICATION_NATIVE_FETCH_MATRIX)}
+                    def validate(candidate):
+                        policy.validate_application_public_pki_seed(
+                            root, "ElevenID/marty-ui", policy.APPLICATION_RENAME_ID,
+                            ".github/workflows/ci.yml", name, candidate)
+                    with self.subTest(job=name):
+                        validate(job)
+                    mutations = (
+                        ("seed guard", lambda j: j["steps"][1].update({"if": "true"})),
+                        ("seed env", lambda j: j["steps"][1].update({"env": {policy.TOKEN: policy.DIRECT}})),
+                        ("seed lock", lambda j: j["steps"][1].update({"run": j["steps"][1]["run"] + " --wrong"})),
+                        ("reader guard", lambda j: j["steps"][2].update({"if": "true"})),
+                        ("reader command", lambda j: j["steps"][2].update({"run": j["steps"][2]["run"] + " --offline"})),
+                        ("reader credential", lambda j: j["steps"][2].update({"env": {}})),
+                        ("toolchain", lambda j: j["steps"][0]["with"].update({"toolchain": "stable"})),
+                        ("placement", lambda j: j["steps"].insert(2, {"run": "true"})),
+                        ("runner", lambda j: j.update({"runs-on": "self-hosted"})),
+                    )
+                    for variant, mutate in mutations:
+                        with self.subTest(job=name, variant=variant):
+                            changed = copy.deepcopy(job)
+                            mutate(changed)
+                            with self.assertRaises(ValueError):
+                                validate(changed)
+                    if name == "test-native-operator":
+                        changed = copy.deepcopy(job)
+                        changed["strategy"]["matrix"]["include"][0]["runner"] = "self-hosted"
+                        with self.assertRaises(ValueError):
+                            validate(changed)
+                    if name == "test-release-contracts":
+                        for idx in (1, 2):
+                            changed = copy.deepcopy(job)
+                            changed["steps"][idx]["if"] = policy.FLAG
+                            with self.assertRaises(ValueError):
+                                validate(changed)
+
+
 if __name__ == "__main__":
     unittest.main()
