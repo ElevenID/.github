@@ -49,6 +49,23 @@ CORE_PUBLIC_PKI_SEED_STEP = {
     "working-directory": "${{ github.workspace }}",
     "run": "python -I " + CORE_PUBLIC_PKI_SEED,
 }
+# Core affected-test rows select their exact candidate before acquiring any
+# private dependencies. The old unconditional fetch remains approved.
+CORE_AFFECTED_SCOPE_PATH = "scripts/ci_affected_packages.py"
+CORE_AFFECTED_SCOPE_SHA256 = "0552514c152c53a5a827a9bfc45b97f99adb07c703144f922ac2d3563d1635d2"
+CORE_AFFECTED_FETCH = "vars.PRIVATE_FORKS_ENABLED == 'true' && (steps.affected.outputs.all != 'false' || (matrix.check == 'workspace' && steps.affected.outputs.has_packages != 'false') || (matrix.check == 'security-and-benchmarks' && (contains(steps.affected.outputs.packages, 'marty-crypto') || contains(steps.affected.outputs.packages, 'marty-verification') || contains(steps.affected.outputs.packages, 'marty-iso18013') || contains(steps.affected.outputs.packages, 'marty-bindings') || contains(steps.affected.outputs.packages, 'marty-didcomm') || contains(steps.affected.outputs.packages, 'marty-oid4vci'))))"
+CORE_AFFECTED_SCOPE_STEP = {
+    "name": "Select affected packages and reverse dependencies",
+    "id": "affected",
+    "env": {
+        "BASE_SHA": "${{ github.event.pull_request.base.sha }}",
+        "HEAD_SHA": "${{ github.event.pull_request.head.sha }}",
+        "CARGO_NET_OFFLINE": "true"
+    },
+    "shell": "bash",
+    "run": "set -euo pipefail\n# Diff the exact checked-out synthetic merge, not an unrelated branch head.\n# If the shallow checkout cannot prove both parents, retain all tests.\nif [[ \"$BASE_SHA\" =~ ^[0-9a-f]{40}$ && \"$HEAD_SHA\" =~ ^[0-9a-f]{40}$ ]] &&\n   [[ \"$(git rev-parse --verify HEAD)\" == \"$GITHUB_SHA\" ]] &&\n   [[ \"$(git rev-parse --verify HEAD^1)\" == \"$BASE_SHA\" ]] &&\n   [[ \"$(git rev-parse --verify HEAD^2)\" == \"$HEAD_SHA\" ]] &&\n   python scripts/ci_affected_packages.py --base \"$BASE_SHA\" --head \"$GITHUB_SHA\"; then\n  :\nelse\n  printf '%s\\n' 'all=true' 'packages=' 'has_packages=false' >> \"$GITHUB_OUTPUT\"\nfi\n"
+}
+CORE_AFFECTED_SEED_STEP = dict(CORE_PUBLIC_PKI_SEED_STEP, **{"if": CORE_AFFECTED_FETCH})
 # Application: same exact public pins on its separately qualified 1.95.0 toolchain.
 APPLICATION_PUBLIC_PKI_SEED = "scripts/ci/ci_seed_public_pki.py"
 APPLICATION_PUBLIC_PKI_SEED_SHA256 = "c263afcb221e8f4bf21c3d214297984898e86774c83290dcafbf5cb7ec9dd32f"
@@ -455,7 +472,7 @@ def host_fetch(
     require(step.get("env") == {TOKEN: DIRECT}, "host reader must be the sole fetch-step environment value")
     require(step.get("shell") == "bash" and not step.get("uses"), "host reader is only allowed in the fetch command")
     activation = step.get("if")
-    require(activation in CONDITIONS or activation in VERIFIER_FETCHES or activation in {VERIFIER_AUDIT_TRUST, CREDENTIALS_FULL_FETCH, CREDENTIALS_WASM_FETCH}, "fetch has an unreviewed activation condition")
+    require(activation in CONDITIONS or activation in VERIFIER_FETCHES or activation in {VERIFIER_AUDIT_TRUST, CREDENTIALS_FULL_FETCH, CREDENTIALS_WASM_FETCH, CORE_AFFECTED_FETCH}, "fetch has an unreviewed activation condition")
     require(step.get("working-directory", "${{ github.workspace }}") == "${{ github.workspace }}", "fetch must run from the workspace")
     command = shlex.split(str(step.get("run", "")))
     require(len(command) >= 3 and command[0] in {"python", "python3"}, "reader is not used by the reviewed fetch helper")
@@ -463,6 +480,22 @@ def host_fetch(
     require(path in HELPER_PATHS[repository], "fetch uses an unreviewed helper path")
     require(command[2] in {"fetch", "update-core"}, "reader may not be used by compilation, tests, or arbitrary commands")
     args = command[3:]
+    if activation == CORE_AFFECTED_FETCH:
+        require(
+            repository == "ElevenID/marty-core"
+            and workflow_path == ".github/workflows/ci.yml"
+            and job_name == "affected-tests"
+            and job.get("runs-on") == "ubuntu-26.04"
+            and job.get("strategy", {}).get("matrix") == {"check": ["workspace", "security-and-benchmarks"]}
+            and helper_digest == CORE_HOST_FETCH_HELPER_SHA256
+            and str(step.get("run", "")).strip() == "python " + HELPER + " fetch --target host-tuple",
+            "unreviewed Core affected-test scoped fetch",
+        )
+        reviewed_file(root, CORE_AFFECTED_SCOPE_PATH, CORE_AFFECTED_SCOPE_SHA256)
+        earlier = job.get("steps", [])[:step_index]
+        require([item for item in earlier if item.get("id") == "affected"] == [CORE_AFFECTED_SCOPE_STEP],
+                "Core affected fetch requires the exact preceding offline classifier")
+        return path, activation
     if activation in VERIFIER_FETCHES:
         require(
             repository == "ElevenID/marty-verifier"
@@ -724,19 +757,25 @@ def validate_public_pki_seed(
         if (CORE_PUBLIC_PKI_SEED not in str(step.get("run", ""))
                 and step.get("name") != CORE_PUBLIC_PKI_SEED_STEP["name"]):
             continue
+        scoped = job_name == "affected-tests" and step == CORE_AFFECTED_SEED_STEP
         require(
             repository == "ElevenID/marty-core"
             and workflow_path == ".github/workflows/ci.yml"
             and job_name in CORE_PUBLIC_PKI_SEED_JOBS
             and job.get("runs-on") == "ubuntu-26.04"
-            and step == CORE_PUBLIC_PKI_SEED_STEP,
+            and (step == CORE_PUBLIC_PKI_SEED_STEP or scoped),
             "unreviewed public PKI seed step",
         )
+        toolchain_index = index - (2 if scoped else 1)
+        if scoped:
+            require(index >= 2 and steps[index - 1] == CORE_AFFECTED_SCOPE_STEP,
+                    "scoped PKI seed requires the reviewed offline classifier")
+            reviewed_file(root, CORE_AFFECTED_SCOPE_PATH, CORE_AFFECTED_SCOPE_SHA256)
         require(
-            index >= 1 and index + 1 < len(steps)
-            and steps[index - 1].get("uses") == "dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4"
-            and steps[index - 1].get("with", {}).get("toolchain") == "1.97.1"
-            and steps[index + 1].get("if") == FLAG
+            toolchain_index >= 0 and index + 1 < len(steps)
+            and steps[toolchain_index].get("uses") == "dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4"
+            and steps[toolchain_index].get("with", {}).get("toolchain") == "1.97.1"
+            and steps[index + 1].get("if") == (CORE_AFFECTED_FETCH if scoped else FLAG)
             and steps[index + 1].get("env") == {TOKEN: DIRECT}
             and str(steps[index + 1].get("run", "")).startswith("python " + HELPER + " fetch "),
             "public PKI seed must immediately follow pinned Cargo and precede the reviewed reader",
