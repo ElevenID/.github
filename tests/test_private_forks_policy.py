@@ -1758,6 +1758,65 @@ class PublicPkiSeedPolicyTests(unittest.TestCase):
                     validate(original)
 
 
+    def test_verifier_seed_only_precedes_exact_qualified_reader_rows(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            seed = root / policy.CORE_PUBLIC_PKI_SEED
+            seed.parent.mkdir(parents=True)
+            seed.write_bytes(b"reviewed seed")
+            scope = root / policy.VERIFIER_SCOPE_PATH
+            scope.write_bytes(b"reviewed scope")
+            with mock.patch.multiple(
+                policy, VERIFIER_PUBLIC_PKI_SEED_SHA256=hashlib.sha256(seed.read_bytes()).hexdigest(),
+                VERIFIER_SCOPE_SHA256=hashlib.sha256(scope.read_bytes()).hexdigest(),
+            ):
+                for name, guard, matrix, readers, toolchain_guard in (
+                    ("test-rust", policy.VERIFIER_MATRIX_TRUST,
+                     {"task": ["tests", "clippy", "portable"]}, policy.VERIFIER_FETCHES,
+                     "steps.scope.outputs.mode == 'full'"),
+                    ("security", policy.VERIFIER_AUDIT_TRUST, None,
+                     {policy.VERIFIER_AUDIT_TRUST: policy.VERIFIER_FETCH_COMMAND},
+                     "github.event_name != 'pull_request' || (steps.scope.outputs.mode != 'docs' && steps.scope.outputs.mode != 'frontend')"),
+                ):
+                    job = {"runs-on": "ubuntu-26.04", "steps": [
+                        copy.deepcopy(policy.VERIFIER_SCOPE_STEP),
+                        {"uses": "dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4",
+                         "if": toolchain_guard, "with": {"toolchain": "1.97.1"}},
+                        dict(policy.CORE_PUBLIC_PKI_SEED_STEP, **{"if": guard}),
+                        *({"if": condition, "env": {policy.TOKEN: policy.DIRECT}, "run": command}
+                          for condition, command in readers.items()),
+                    ]}
+                    if matrix:
+                        job["strategy"] = {"matrix": matrix}
+
+                    def validate(candidate, repo="ElevenID/marty-verifier", workflow=".github/workflows/ci.yml"):
+                        policy.validate_public_pki_seed(root, repo, workflow, name, candidate)
+
+                    validate(job)
+                    for field, value in (("env", {"GH_TOKEN": "x"}), ("if", policy.FLAG), ("run", "python other.py")):
+                        changed = copy.deepcopy(job)
+                        changed["steps"][2][field] = value
+                        with self.assertRaises(ValueError):
+                            validate(changed)
+                    for index, field, value in ((0, "run", "python other.py"), (1, "with", {"toolchain": "nightly"}),
+                                                 (3, "run", "python other.py")):
+                        changed = copy.deepcopy(job)
+                        changed["steps"][index][field] = value
+                        with self.assertRaises(ValueError):
+                            validate(changed)
+                    changed = copy.deepcopy(job)
+                    changed["steps"].insert(3, {"run": "echo later"})
+                    with self.assertRaises(ValueError):
+                        validate(changed)
+                    with self.assertRaises(ValueError):
+                        validate(job, workflow=".github/workflows/release.yml")
+                    with self.assertRaises(ValueError):
+                        validate(job, repo="ElevenID/marty-credentials")
+                seed.write_bytes(b"changed")
+                with self.assertRaises(ValueError):
+                    validate(job)
+
+
 class ApplicationPublicPkiSeedPolicyTests(unittest.TestCase):
     def test_only_exact_application_identity_lock_and_reader(self):
         with tempfile.TemporaryDirectory() as temporary:
