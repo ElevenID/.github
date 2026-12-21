@@ -59,6 +59,17 @@ APPLICATION_PUBLIC_PKI_SEED_LOCKS = {
     "test-rust-service-images": "rust/Cargo.lock",
 }
 APPLICATION_PUBLIC_PKI_SEED_NAME = "Seed exact Application public PKI Git objects"
+# The remaining exact host readers use either full lock acquisition or the
+# pinned native host+musl matrix. Preserve their existing execution guards.
+APPLICATION_PUBLIC_PKI_EXTENDED_READERS = {
+    "test-native-operator": (FLAG, '"rust/Cargo.toml" --target host-tuple --target x86_64-unknown-linux-musl'),
+    "rust-lint-policy": (FLAG, '"rust/Cargo.toml" --manifest-path ".github/feature-regression/rust-probe/Cargo.toml"'),
+    "test-release-contracts": (
+        FLAG + " && needs.changes.outputs.rollback_test_only != 'true' && needs.changes.outputs.didcomm_release_test_only != 'true'",
+        '"rust/Cargo.toml"',
+    ),
+    "rust-supply-chain": (FLAG, '"rust/Cargo.toml"'),
+}
 CORE_HOST_FETCH_JOBS = {"kms-role-graphs", "affected-tests", "platform-tests"}
 # Core browser lanes build only the native build tools and the browser target.
 CORE_WASM_FETCH_JOBS = {"wasm-tests", "oid4vci-wasm-security", "crypto-wasm-security"}
@@ -717,28 +728,41 @@ def validate_application_public_pki_seed(
                 and step.get("name") != APPLICATION_PUBLIC_PKI_SEED_NAME):
             continue
         lock = APPLICATION_PUBLIC_PKI_SEED_LOCKS.get(job_name)
+        guard = FLAG
+        reader = None
+        if job_name in APPLICATION_PUBLIC_PKI_EXTENDED_READERS:
+            lock = "rust/Cargo.lock"
+            guard, reader = APPLICATION_PUBLIC_PKI_EXTENDED_READERS[job_name]
+        qualified_runner = job.get("runs-on") == "ubuntu-26.04"
+        if job_name == "test-native-operator":
+            qualified_runner = (
+                job.get("runs-on") == "${{ matrix.runner }}"
+                and job.get("strategy", {}).get("matrix") == APPLICATION_NATIVE_FETCH_MATRIX
+            )
         require(
             repository in {"ElevenID/marty-ui", "ElevenID/application"}
             and repository_id == APPLICATION_RENAME_ID
             and workflow_path == ".github/workflows/ci.yml"
-            and job.get("runs-on") == "ubuntu-26.04"
+            and qualified_runner
             and lock is not None
             and step == {
                 "name": APPLICATION_PUBLIC_PKI_SEED_NAME,
-                "if": FLAG, "shell": "bash",
+                "if": guard, "shell": "bash",
                 "working-directory": "${{ github.workspace }}",
                 "run": "python3 -I " + APPLICATION_PUBLIC_PKI_SEED + " --lock " + lock,
             },
             "unreviewed Application public PKI seed step",
         )
-        manifest = lock.removesuffix("Cargo.lock") + "Cargo.toml"
+        if reader is None:
+            manifest = lock.removesuffix("Cargo.lock") + "Cargo.toml"
+            reader = f'"{manifest}" --target host-tuple'
         require(
             index >= 1 and index + 1 < len(steps)
             and steps[index - 1].get("uses") == "dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8"
             and steps[index - 1].get("with", {}).get("toolchain") == "1.95.0"
-            and steps[index + 1].get("if") == FLAG
+            and steps[index + 1].get("if") == guard
             and steps[index + 1].get("env") == {TOKEN: DIRECT}
-            and str(steps[index + 1].get("run", "")) == f'python3 "{HELPER}" fetch --manifest-path "{manifest}" --target host-tuple',
+            and str(steps[index + 1].get("run", "")) == f'python3 "{HELPER}" fetch --manifest-path {reader}',
             "Application public PKI seed must immediately follow pinned Cargo and precede the exact locked reader",
         )
         reviewed_file(root, APPLICATION_PUBLIC_PKI_SEED, APPLICATION_PUBLIC_PKI_SEED_SHA256)
