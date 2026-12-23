@@ -1525,6 +1525,13 @@ class PrivateForkPolicyTests(unittest.TestCase):
         seeded_fanout_digest = hashlib.sha256(seeded_fanout_recipe).hexdigest()
         container_pki_recipe = fanout_recipe + b"# credential-free exact public objects\n"
         container_pki_digest = hashlib.sha256(container_pki_recipe).hexdigest()
+        chained_recipe = container_pki_recipe + b"# chained approval and delegated-use, isolated Go worker\n"
+        chained_digest = hashlib.sha256(chained_recipe).hexdigest()
+        installer_path = "scripts/install-oid4vcgo-go-toolchain.sh"
+        installer_content = b"#!/bin/sh\n# reviewed public Go installer\n"
+        installer = self.root / installer_path
+        installer.parent.mkdir(parents=True, exist_ok=True)
+        installer.write_bytes(installer_content)
         pki_helpers = {
             policy.APPLICATION_PUBLIC_PKI_SEED: b"# reviewed public acquisition\n",
             policy.APPLICATION_CONTAINER_PKI_SEED: b"# reviewed container wrapper\n",
@@ -1565,6 +1572,9 @@ class PrivateForkPolicyTests(unittest.TestCase):
                                  RELEASE_FANOUT_SEEDED_RECIPE_SHA256=seeded_fanout_digest,
                                  RELEASE_FANOUT_PKI_RECIPE_SHA256=container_pki_digest,
                                  RELEASE_FANOUT_PKI_CONTEXT_SHA256=pki_digests["services/Dockerfile.dockerignore"],
+                                 RELEASE_CHAINED_PKI_WORKER_RECIPE_SHA256=chained_digest,
+                                 RELEASE_CHAINED_PKI_WORKER_CONTEXT_SHA256=pki_digests["services/Dockerfile.dockerignore"],
+                                 OID4VCGO_WORKER_INSTALLER_SHA256=hashlib.sha256(installer_content).hexdigest(),
                                  APPLICATION_PUBLIC_PKI_SEED_SHA256=pki_digests[policy.APPLICATION_PUBLIC_PKI_SEED],
                                  APPLICATION_CONTAINER_PKI_SEED_SHA256=pki_digests[policy.APPLICATION_CONTAINER_PKI_SEED],
                                  RELEASE_FANOUT_SCRIPT_SHA256=fanout_script_digest,
@@ -1574,7 +1584,7 @@ class PrivateForkPolicyTests(unittest.TestCase):
                                  RELEASE_SEED_ALIGNED_READER_SHA256=aligned_reader_digest,
                                  NARROW_COLD_PR_SCRIPT_SHA256=digests[policy.SELFHOST_PR_SCRIPT]), mock.patch.dict(
             policy.DOCKER_FILE_ALTERNATES,
-            {"services/Dockerfile": (digests["services/Dockerfile"], smoke_recipe_digest, fanout_recipe_digest, seeded_fanout_digest, container_pki_digest),
+            {"services/Dockerfile": (digests["services/Dockerfile"], smoke_recipe_digest, fanout_recipe_digest, seeded_fanout_digest, container_pki_digest, chained_digest),
              "services/Dockerfile.dockerignore": (pki_digests["services/Dockerfile.dockerignore"],),
              policy.RELEASE_SEED_WRAPPER: (digests[policy.RELEASE_SEED_WRAPPER], retained_digest)}
         ):
@@ -1597,6 +1607,15 @@ class PrivateForkPolicyTests(unittest.TestCase):
             self.assertEqual((policy.HELPER, policy.FLAG), check())
             for name, data in pki_helpers.items():
                 with self.subTest(container_pki_input=name):
+                    path = self.root / name
+                    path.write_bytes(data + b"# unreviewed change\n")
+                    with self.assertRaisesRegex(ValueError, "reviewed file changed: " + name):
+                        check()
+                    path.write_bytes(data)
+            dockerfile.write_bytes(chained_recipe)
+            self.assertEqual((policy.HELPER, policy.FLAG), check())
+            for name, data in {**pki_helpers, installer_path: installer_content}.items():
+                with self.subTest(chained_worker_input=name):
                     path = self.root / name
                     path.write_bytes(data + b"# unreviewed change\n")
                     with self.assertRaisesRegex(ValueError, "reviewed file changed: " + name):
