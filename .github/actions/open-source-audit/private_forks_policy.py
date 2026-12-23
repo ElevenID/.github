@@ -76,6 +76,10 @@ APPLICATION_PUBLIC_PKI_SEED_LOCKS = {
     "test-rust-service-images": "rust/Cargo.lock",
 }
 APPLICATION_PUBLIC_PKI_SEED_NAME = "Seed exact Application public PKI Git objects"
+# CodeQL needs the same reviewed public Git objects, but only when its
+# full-analysis reader is selected. Retain the existing locked fetch verbatim.
+APPLICATION_CODEQL_PKI_GUARD = FLAG + " && steps.scope.outputs.analyze == 'true' && steps.test_only.outputs.skip != 'true'"
+APPLICATION_CODEQL_PKI_WORKFLOW = ".github/workflows/codeql-rust.yml"
 # The remaining exact host readers use either full lock acquisition or the
 # pinned native host+musl matrix. Preserve their existing execution guards.
 APPLICATION_PUBLIC_PKI_EXTENDED_READERS = {
@@ -885,7 +889,11 @@ def validate_application_public_pki_seed(
         lock = APPLICATION_PUBLIC_PKI_SEED_LOCKS.get(job_name)
         guard = FLAG
         reader = None
-        if job_name in APPLICATION_PUBLIC_PKI_EXTENDED_READERS:
+        codeql = job_name == "analyze-rust" and workflow_path == APPLICATION_CODEQL_PKI_WORKFLOW
+        if codeql:
+            lock = "rust/Cargo.lock"
+            guard, reader = APPLICATION_CODEQL_PKI_GUARD, '"rust/Cargo.toml"'
+        elif job_name in APPLICATION_PUBLIC_PKI_EXTENDED_READERS:
             lock = "rust/Cargo.lock"
             guard, reader = APPLICATION_PUBLIC_PKI_EXTENDED_READERS[job_name]
         qualified_runner = job.get("runs-on") == "ubuntu-26.04"
@@ -897,7 +905,7 @@ def validate_application_public_pki_seed(
         require(
             repository in {"ElevenID/marty-ui", "ElevenID/application"}
             and repository_id == APPLICATION_RENAME_ID
-            and workflow_path == ".github/workflows/ci.yml"
+            and (workflow_path == ".github/workflows/ci.yml" or codeql)
             and qualified_runner
             and lock is not None
             and step == {
@@ -920,6 +928,21 @@ def validate_application_public_pki_seed(
             and str(steps[index + 1].get("run", "")) == f'python3 "{HELPER}" fetch --manifest-path {reader}',
             "Application public PKI seed must immediately follow pinned Cargo and precede the exact locked reader",
         )
+        if codeql:
+            require(
+                steps[index - 1] == {
+                    "uses": "dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8",
+                    "if": guard, "with": {"toolchain": "1.95.0"},
+                }
+                and steps[index + 1] == {
+                    "name": "Fetch locked private fork dependencies",
+                    "if": guard, "shell": "bash",
+                    "working-directory": "${{ github.workspace }}",
+                    "env": {TOKEN: DIRECT},
+                    "run": f'python3 "{HELPER}" fetch --manifest-path {reader}',
+                },
+                "Application CodeQL PKI seed must retain the exact scoped toolchain and reader",
+            )
         reviewed_file(root, APPLICATION_PUBLIC_PKI_SEED, APPLICATION_PUBLIC_PKI_SEED_SHA256)
 
 
