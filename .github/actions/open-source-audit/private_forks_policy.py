@@ -236,6 +236,8 @@ OID4VCGO_WORKER_INSTALLER_SHA256 = "e07544af991b1c6ded73a8ee5a92a4260b78b16d6df7
 RELEASE_FANOUT_SEEDED_RECIPE_SHA256 = "62b824fb1fac3033357b04891ce34f7cf52fb01b0d96d6957e4431d5d1c3259d"
 # Same fanout stages with a credential-free exact public PKI Git acquisition.
 RELEASE_FANOUT_PKI_RECIPE_SHA256 = "da21d23b3050e414a5de22c3e9a8cf701ee83ca3b005abe0996047d1759d6964"
+RELEASE_CHAINED_PKI_WORKER_RECIPE_SHA256 = "28c144c4bcae1fc71f8f0f43052a6c2b18c4643fc37fdaac4da3273fc40ec701"
+RELEASE_CHAINED_PKI_WORKER_CONTEXT_SHA256 = "46bbda9fde3438c3c4b6a012ee84da97f41480e7b47c34d06191a5c14d2a6137"
 RELEASE_FANOUT_PKI_CONTEXT_SHA256 = "352ff5f64eb7fe9acd8f36ba80451811f11937c71e4e902a37ee6fbaa196b151"
 APPLICATION_CONTAINER_PKI_SEED = "scripts/ci/seed-container-public-pki.py"
 APPLICATION_CONTAINER_PKI_SEED_SHA256 = "7a078daf4473d29ba9765a065dff9e93b3c36b034cf2e23d4f0e1a07ceb4db81"
@@ -284,6 +286,7 @@ DOCKER_FILE_ALTERNATES = {
         OID4VCGO_WORKER_RECIPE_SHA256,
         RELEASE_FANOUT_SEEDED_RECIPE_SHA256,
         RELEASE_FANOUT_PKI_RECIPE_SHA256,
+        RELEASE_CHAINED_PKI_WORKER_RECIPE_SHA256,
         NARROW_COLD_PR_RECIPE_SHA256,
         SHARED_UBUNTU_COLD_RECIPE_SHA256,
         SELFHOST_PR_RECIPE_SHA256,
@@ -312,6 +315,7 @@ DOCKER_FILE_ALTERNATES = {
     'services/Dockerfile.dockerignore': (
         OID4VCGO_WORKER_CONTEXT_SHA256,
         RELEASE_FANOUT_PKI_CONTEXT_SHA256,
+        RELEASE_CHAINED_PKI_WORKER_CONTEXT_SHA256,
         '5a5c3b6aaff1177dc2ff56c6a9954b3eff0b3e26885333a203c7e5a49bc353ef',  # Exact cfg(test) delegated command source exclusion.
         'affab88b0b8ad5c1ce4afe516c53d8288cc6cb52eba123744527632a4fad232a',
     ),
@@ -648,12 +652,15 @@ def docker_fetch(
         if actual == OID4VCGO_WORKER_RECIPE_SHA256:
             reviewed_file(root, "services/Dockerfile.dockerignore", OID4VCGO_WORKER_CONTEXT_SHA256)
             reviewed_file(root, "scripts/install-oid4vcgo-go-toolchain.sh", OID4VCGO_WORKER_INSTALLER_SHA256)
+        elif actual == RELEASE_CHAINED_PKI_WORKER_RECIPE_SHA256:
+            reviewed_file(root, "services/Dockerfile.dockerignore", RELEASE_CHAINED_PKI_WORKER_CONTEXT_SHA256)
+            reviewed_file(root, "scripts/install-oid4vcgo-go-toolchain.sh", OID4VCGO_WORKER_INSTALLER_SHA256)
         elif actual in {OID4VCGO_WORKER_CI_RECIPE_SHA256, OID4VCGO_FLOW_CI_RECIPE_SHA256}:
             reviewed_file(root, "rust/services/Dockerfile.ci.dockerignore", OID4VCGO_WORKER_CI_CONTEXT_SHA256)
             reviewed_file(root, "scripts/install-oid4vcgo-go-toolchain.sh", OID4VCGO_WORKER_INSTALLER_SHA256)
         if path == RELEASE_SEED_WRAPPER and actual in {RELEASE_SEED_WRAPPER_SHA256, RELEASE_SEED_LIFETIME_WRAPPER_SHA256}:
             reviewed_file(root, "services/Dockerfile", RELEASE_SEED_RECIPE_SHA256,
-                          approved_alternates=(RELEASE_SMOKE_RECIPE_SHA256, RELEASE_FANOUT_RECIPE_SHA256, OID4VCGO_WORKER_RECIPE_SHA256, RELEASE_FANOUT_SEEDED_RECIPE_SHA256, RELEASE_FANOUT_PKI_RECIPE_SHA256))
+                          approved_alternates=(RELEASE_SMOKE_RECIPE_SHA256, RELEASE_FANOUT_RECIPE_SHA256, OID4VCGO_WORKER_RECIPE_SHA256, RELEASE_FANOUT_SEEDED_RECIPE_SHA256, RELEASE_FANOUT_PKI_RECIPE_SHA256, RELEASE_CHAINED_PKI_WORKER_RECIPE_SHA256))
         if path == "services/Dockerfile":
             seed_scripts = {
                 RELEASE_SEED_RECIPE_SHA256: NARROW_COLD_PR_SCRIPT_SHA256,
@@ -662,6 +669,7 @@ def docker_fetch(
                 OID4VCGO_WORKER_RECIPE_SHA256: RELEASE_FANOUT_SCRIPT_SHA256,
                 RELEASE_FANOUT_SEEDED_RECIPE_SHA256: RELEASE_FANOUT_SCRIPT_SHA256,
                 RELEASE_FANOUT_PKI_RECIPE_SHA256: RELEASE_FANOUT_SCRIPT_SHA256,
+                RELEASE_CHAINED_PKI_WORKER_RECIPE_SHA256: RELEASE_FANOUT_SCRIPT_SHA256,
             }
             if actual in seed_scripts:
                 reviewed_file(root, RELEASE_SEED_WRAPPER, RELEASE_SEED_WRAPPER_SHA256,
@@ -669,10 +677,13 @@ def docker_fetch(
                 reviewed_file(root, RELEASE_SEED_READER, RELEASE_SEED_READER_SHA256,
                               approved_alternates=(RELEASE_SEED_ALIGNED_READER_SHA256,))
                 reviewed_file(root, SELFHOST_PR_SCRIPT, seed_scripts[actual])
-                if actual == RELEASE_FANOUT_PKI_RECIPE_SHA256:
+                if actual in {RELEASE_FANOUT_PKI_RECIPE_SHA256, RELEASE_CHAINED_PKI_WORKER_RECIPE_SHA256}:
                     reviewed_file(root, APPLICATION_PUBLIC_PKI_SEED, APPLICATION_PUBLIC_PKI_SEED_SHA256)
                     reviewed_file(root, APPLICATION_CONTAINER_PKI_SEED, APPLICATION_CONTAINER_PKI_SEED_SHA256)
-                    reviewed_file(root, "services/Dockerfile.dockerignore", RELEASE_FANOUT_PKI_CONTEXT_SHA256)
+                    context_digest = (RELEASE_CHAINED_PKI_WORKER_CONTEXT_SHA256
+                                      if actual == RELEASE_CHAINED_PKI_WORKER_RECIPE_SHA256
+                                      else RELEASE_FANOUT_PKI_CONTEXT_SHA256)
+                    reviewed_file(root, "services/Dockerfile.dockerignore", context_digest)
             elif actual == NARROW_COLD_PR_RECIPE_SHA256:
                 reviewed_file(root, SELFHOST_PR_SCRIPT, NARROW_COLD_PR_SCRIPT_SHA256)
             elif actual in {PARALLEL_COLD_RECIPE_SHA256, SHARED_UBUNTU_COLD_RECIPE_SHA256}:
@@ -728,7 +739,7 @@ def docker_fetch(
                       approved_alternates=(COLD_PR_RECIPE_SHA256, PARALLEL_COLD_RECIPE_SHA256,
                                            SHARED_UBUNTU_COLD_RECIPE_SHA256, NARROW_COLD_PR_RECIPE_SHA256,
                                            RELEASE_SEED_RECIPE_SHA256, RELEASE_SMOKE_RECIPE_SHA256,
-                                             RELEASE_FANOUT_RECIPE_SHA256, OID4VCGO_WORKER_RECIPE_SHA256, RELEASE_FANOUT_SEEDED_RECIPE_SHA256, RELEASE_FANOUT_PKI_RECIPE_SHA256))
+                                             RELEASE_FANOUT_RECIPE_SHA256, OID4VCGO_WORKER_RECIPE_SHA256, RELEASE_FANOUT_SEEDED_RECIPE_SHA256, RELEASE_FANOUT_PKI_RECIPE_SHA256, RELEASE_CHAINED_PKI_WORKER_RECIPE_SHA256))
     elif target == COLD_PR_TARGET:
         require(
             file == "services/Dockerfile"
@@ -746,7 +757,7 @@ def docker_fetch(
         reviewed_file(root, file, COLD_PR_RECIPE_SHA256, approved_alternates=(PARALLEL_COLD_RECIPE_SHA256,
                                            SHARED_UBUNTU_COLD_RECIPE_SHA256, NARROW_COLD_PR_RECIPE_SHA256,
                                            RELEASE_SEED_RECIPE_SHA256, RELEASE_SMOKE_RECIPE_SHA256,
-                                             RELEASE_FANOUT_RECIPE_SHA256, OID4VCGO_WORKER_RECIPE_SHA256, RELEASE_FANOUT_SEEDED_RECIPE_SHA256, RELEASE_FANOUT_PKI_RECIPE_SHA256))
+                                             RELEASE_FANOUT_RECIPE_SHA256, OID4VCGO_WORKER_RECIPE_SHA256, RELEASE_FANOUT_SEEDED_RECIPE_SHA256, RELEASE_FANOUT_PKI_RECIPE_SHA256, RELEASE_CHAINED_PKI_WORKER_RECIPE_SHA256))
     else:
         runtime_targets = set(re.findall(r"^FROM runtime AS ([a-z_]+)$", (root / file).read_text(), re.M))
         require(target == "" or target in runtime_targets, "reader build may not export an intermediate source stage")
@@ -756,7 +767,7 @@ def docker_fetch(
         require(target == COLD_PR_TARGET and values["build-contexts"] == RELEASE_SEED_CONTEXT,
                 "unreviewed Docker credential/context inputs")
         reviewed_file(root, "services/Dockerfile", RELEASE_SEED_RECIPE_SHA256,
-                          approved_alternates=(RELEASE_SMOKE_RECIPE_SHA256, RELEASE_FANOUT_RECIPE_SHA256, OID4VCGO_WORKER_RECIPE_SHA256, RELEASE_FANOUT_SEEDED_RECIPE_SHA256, RELEASE_FANOUT_PKI_RECIPE_SHA256))
+                          approved_alternates=(RELEASE_SMOKE_RECIPE_SHA256, RELEASE_FANOUT_RECIPE_SHA256, OID4VCGO_WORKER_RECIPE_SHA256, RELEASE_FANOUT_SEEDED_RECIPE_SHA256, RELEASE_FANOUT_PKI_RECIPE_SHA256, RELEASE_CHAINED_PKI_WORKER_RECIPE_SHA256))
         steps = job.get("steps", [])
         restore = [item for item in steps if item.get("id") == RELEASE_SEED_RESTORE["id"]]
         require(len(restore) == 1 and restore[0] in (RELEASE_SEED_RESTORE, RELEASE_SEED_FIRST_PARTY_RESTORE)
