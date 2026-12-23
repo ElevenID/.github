@@ -1873,6 +1873,67 @@ class PublicPkiSeedPolicyTests(unittest.TestCase):
 
 
 class ApplicationPublicPkiSeedPolicyTests(unittest.TestCase):
+    def test_codeql_public_seed_only_for_exact_scoped_reader(self):
+        guard = "vars.PRIVATE_FORKS_ENABLED == 'true' && steps.scope.outputs.analyze == 'true' && steps.test_only.outputs.skip != 'true'"
+        workflow = ".github/workflows/codeql-rust.yml"
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            script = root / policy.APPLICATION_PUBLIC_PKI_SEED
+            script.parent.mkdir(parents=True)
+            script.write_bytes(b"reviewed application seed")
+            digest = hashlib.sha256(script.read_bytes()).hexdigest()
+            job = {
+                "runs-on": "ubuntu-26.04",
+                "steps": [
+                    {"uses": "dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8",
+                     "if": guard, "with": {"toolchain": "1.95.0"}},
+                    {"name": policy.APPLICATION_PUBLIC_PKI_SEED_NAME, "if": guard,
+                     "shell": "bash", "working-directory": "${{ github.workspace }}",
+                     "run": "python3 -I " + policy.APPLICATION_PUBLIC_PKI_SEED + " --lock rust/Cargo.lock"},
+                    {"name": "Fetch locked private fork dependencies", "if": guard, "shell": "bash",
+                     "working-directory": "${{ github.workspace }}",
+                     "env": {policy.TOKEN: policy.DIRECT},
+                     "run": f'python3 "{policy.HELPER}" fetch --manifest-path "rust/Cargo.toml"'},
+                ],
+            }
+
+            def validate(candidate, path=workflow, name="analyze-rust",
+                         repo="ElevenID/marty-ui", repo_id=policy.APPLICATION_RENAME_ID):
+                policy.validate_application_public_pki_seed(root, repo, repo_id, path, name, candidate)
+
+            with mock.patch.object(policy, "APPLICATION_PUBLIC_PKI_SEED_SHA256", digest):
+                validate(job)
+                validate(job, repo="ElevenID/application")
+                for options in (
+                    {"path": ".github/workflows/ci.yml"},
+                    {"name": "rust-supply-chain"},
+                    {"repo": "ElevenID/marty-verifier"},
+                    {"repo_id": "wrong"},
+                ):
+                    with self.assertRaises(ValueError):
+                        validate(job, **options)
+                variants = (
+                    lambda j: j.update({"runs-on": "self-hosted"}),
+                    lambda j: j["steps"][0].update({"if": policy.FLAG}),
+                    lambda j: j["steps"][0]["with"].update({"toolchain": "stable"}),
+                    lambda j: j["steps"][0].update({"env": {policy.TOKEN: policy.DIRECT}}),
+                    lambda j: j["steps"][1].update({"if": policy.FLAG}),
+                    lambda j: j["steps"][1].update({"env": {policy.TOKEN: policy.DIRECT}}),
+                    lambda j: j["steps"][1].update({"run": j["steps"][1]["run"] + " --wrong"}),
+                    lambda j: j["steps"][2].update({"if": policy.FLAG}),
+                    lambda j: j["steps"][2].update({"run": j["steps"][2]["run"] + " --offline"}),
+                    lambda j: j["steps"][2].update({"env": {}}),
+                    lambda j: j["steps"].insert(2, {"run": "true"}),
+                )
+                for variant in variants:
+                    candidate = copy.deepcopy(job)
+                    variant(candidate)
+                    with self.assertRaises(ValueError):
+                        validate(candidate)
+                script.write_bytes(b"changed")
+                with self.assertRaises(ValueError):
+                    validate(job)
+
     def test_only_exact_application_identity_lock_and_reader(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
