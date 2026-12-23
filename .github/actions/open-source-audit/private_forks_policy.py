@@ -227,6 +227,8 @@ RELEASE_FANOUT_RECIPE_SHA256 = "e80c4845a87de5eb1a9e828daf3c0fb3d18980b8405adb78
 # the existing private Rust build stages, seed inputs, and reader are unchanged.
 OID4VCGO_WORKER_RECIPE_SHA256 = "df1bbe4b95d9811facf033afd14fdc0d1e5ff8c9c2f54cd36f8af91c364381ba"
 OID4VCGO_WORKER_CI_RECIPE_SHA256 = "b4e5fa5e25cf2d41215868516f55f4afc56c3e0aa53d2f367a747e43aecdb3cc"
+# Only the dedicated Flow runtime gains the same pinned public worker copy.
+OID4VCGO_FLOW_CI_RECIPE_SHA256 = "90b066c8f858bd3a97cb977df6d49452ba460c49465f381e441b41b5147927b0"
 OID4VCGO_WORKER_CONTEXT_SHA256 = "49bbad6f37fc69d20e31c46e0aab6f67d612856b2845f65e6c9a28f201446968"
 OID4VCGO_WORKER_CI_CONTEXT_SHA256 = "744e0909121d1fadaec20c9bbbbbb47ec9a9e64b38d3125ad7465e9035078587"
 OID4VCGO_WORKER_INSTALLER_SHA256 = "e07544af991b1c6ded73a8ee5a92a4260b78b16d6df7b397f9e8f0d1ca4c81bf"
@@ -300,6 +302,7 @@ DOCKER_FILE_ALTERNATES = {
     ),
     'rust/services/Dockerfile.ci': (
         OID4VCGO_WORKER_CI_RECIPE_SHA256,
+        OID4VCGO_FLOW_CI_RECIPE_SHA256,
         "0ab0a09bbf0616774200579ffee4f71be65645838683d6941ec55effd327a845",
         "516c95f70c1a3779441aa40301ccc9d78e95af03ffa22ac2b473096451d56ff2",  # Reviewed signed Ubuntu 26.04 build base.
         "2bed94897eadafd70440a5124ad6d91d70589412297ca06aab5ab93b51a66f5a",  # Reviewed Ubuntu 26.04 runtime.
@@ -645,7 +648,7 @@ def docker_fetch(
         if actual == OID4VCGO_WORKER_RECIPE_SHA256:
             reviewed_file(root, "services/Dockerfile.dockerignore", OID4VCGO_WORKER_CONTEXT_SHA256)
             reviewed_file(root, "scripts/install-oid4vcgo-go-toolchain.sh", OID4VCGO_WORKER_INSTALLER_SHA256)
-        elif actual == OID4VCGO_WORKER_CI_RECIPE_SHA256:
+        elif actual in {OID4VCGO_WORKER_CI_RECIPE_SHA256, OID4VCGO_FLOW_CI_RECIPE_SHA256}:
             reviewed_file(root, "rust/services/Dockerfile.ci.dockerignore", OID4VCGO_WORKER_CI_CONTEXT_SHA256)
             reviewed_file(root, "scripts/install-oid4vcgo-go-toolchain.sh", OID4VCGO_WORKER_INSTALLER_SHA256)
         if path == RELEASE_SEED_WRAPPER and actual in {RELEASE_SEED_WRAPPER_SHA256, RELEASE_SEED_LIFETIME_WRAPPER_SHA256}:
